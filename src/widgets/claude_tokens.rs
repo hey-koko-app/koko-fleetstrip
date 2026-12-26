@@ -243,7 +243,8 @@ fn wide(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
 }
 
 /// The last seven days as bars, today at the right, under their sum and that
-/// of the last thirty: on one line, or on two where that is too narrow.
+/// of the last thirty: on one line, or on two where that is too narrow. The
+/// highest bar has its tokens over it.
 fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r: Rect) {
     let th = c.theme();
     let caption = |label: &str, n: &Count| match look.priced {
@@ -265,8 +266,11 @@ fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
         c.text_max(&month, r.x, r.y + 33.0, st, r.w);
         19.0
     };
-    let (top, base) = (r.y + 26.0 + below, r.max_y() - 22.0);
+    // Room over the bars for the highest one's tokens.
+    const PEAK: f32 = 14.0;
+    let (top, base) = (r.y + 26.0 + below + PEAK, r.max_y() - 22.0);
     let most = stats.days.iter().map(Count::total).max().unwrap_or(0).max(1);
+    let peak = highest(&stats.days);
     let gap = (r.w * 0.04).clamp(4.0, 10.0);
     let bw = (r.w - gap * (DAYS as f32 - 1.0)) / DAYS as f32;
     for i in 0..DAYS {
@@ -279,6 +283,13 @@ fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
             let h = ((base - top) * v as f32 / most as f32).max(3.0);
             let color = if ago == 0 { look.color } else { look.color.alpha(0.45) };
             c.pill(Rect::new(x, base - h, bw, h), color, Some((bw / 2.0).min(3.0)));
+            if Some(ago) == peak {
+                // Over the bar, or as near as it can be inside the card.
+                let text = tokens(t, v);
+                let half = c.text_width(&text, 12.0, Weight::Semibold) / 2.0;
+                let cx = (x + bw / 2.0).clamp(r.x + half, (r.max_x() - half).max(r.x + half));
+                c.text(&text, cx, base - h - 5.0, s(12.0).semibold().color(th.ink2).center());
+            }
         }
         let day = (weekday + 7 - (ago as u32 % 7)) % 7;
         let ink = if ago == 0 { th.ink } else { th.ink3 };
@@ -286,9 +297,24 @@ fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
     }
 }
 
+/// How many days ago the most tokens were used, the latest of days that tie;
+/// None when none were.
+fn highest(days: &[Count]) -> Option<usize> {
+    let ago = (0..days.len()).max_by_key(|&ago| (days[ago].total(), std::cmp::Reverse(ago)))?;
+    (days[ago].total() > 0).then_some(ago)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_highest_day_is_the_latest_of_those_that_tie() {
+        let days = |totals: &[u64]| totals.iter().map(|&n| Count { input: n, ..Count::default() }).collect::<Vec<_>>();
+        assert_eq!(highest(&days(&[5, 9, 2, 9, 1, 0, 0])), Some(1));
+        assert_eq!(highest(&days(&[12, 9, 2])), Some(0));
+        assert_eq!(highest(&days(&[0, 0, 0])), None);
+    }
 
     #[test]
     fn costs_read_as_dollars() {

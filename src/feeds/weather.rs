@@ -271,6 +271,103 @@ fn coordinates(s: &str) -> Option<(f64, f64)> {
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
 }
 
+/// A place as the geocoder tells of it.
+#[derive(Debug, Deserialize)]
+struct Found {
+    name: String,
+    latitude: f64,
+    longitude: f64,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    population: Option<u64>,
+    /// What it is, by GeoNames' codes: those of towns and villages begin with P.
+    #[serde(default)]
+    feature_code: String,
+}
+
+/// Cities the geocoder does not find by their Japanese or Korean names, or
+/// takes for villages, and names it finds them by.
+const BY_OTHER_NAMES: [(&str, &str); 8] = [
+    ("富山", "Toyama-shi"),
+    ("高知", "Kōchi-shi"),
+    ("箱根", "Hakone"),
+    ("용인", "Yongin-si"),
+    ("서귀포", "Seogwipo"),
+    ("통영", "Tongyeong"),
+    ("태백", "T’aebaek"),
+    ("순천", "Suncheon"),
+];
+
+/// Whether `c` is written in Chinese, Japanese or Korean only.
+fn is_asian(c: char) -> bool {
+    c >= '\u{2E80}'
+}
+
+/// The languages to look for `query` in, one after another: the geocoder finds
+/// names only in the one asked for and in English, so a name in the script of
+/// another is looked for in that one too, whatever the language shown.
+fn languages(query: &str, lang: Lang) -> Vec<&'static str> {
+    let own = match lang {
+        Lang::En => "en",
+        Lang::ZhHans | Lang::ZhHant => "zh",
+        Lang::Ja => "ja",
+        Lang::Ko => "ko",
+    };
+    let of_script: &[&str] = if query.is_ascii() {
+        &[]
+    } else if query.chars().any(|c| ('\u{3040}'..='\u{30FF}').contains(&c)) {
+        &["ja"]
+    } else if query.chars().any(|c| ('가'..='힣').contains(&c)) {
+        &["ko"]
+    } else if query.chars().any(is_asian) {
+        &["zh", "ja"]
+    } else {
+        &["zh"]
+    };
+    std::iter::once(own).chain(of_script.iter().copied().filter(|&l| l != own)).collect()
+}
+
+/// Of the places found, the town with the most people, the first of those as large.
+fn largest(found: Vec<Found>) -> Option<Found> {
+    found.into_iter().filter(|f| f.feature_code.starts_with('P')).min_by_key(|f| std::cmp::Reverse(f.population))
+}
+
+/// Asks the geocoder for `query` in one language.
+fn ask(query: &str, language: &str) -> Result<Option<Found>, String> {
+    let ask = |query: &str, count: u32| {
+        #[derive(Deserialize)]
+        struct Reply {
+            #[serde(default)]
+            results: Vec<Found>,
+        }
+        let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count={count}&language={language}&format=json", encode(query));
+        serde_json::from_slice::<Reply>(&get(&url, TIMEOUT)?).map(|r| r.results).map_err(|e| e.to_string())
+    };
+    // It has the cities of Japan and Korea under their full names, 神戸市 and
+    // 부산광역시, and takes 神戸 for a hamlet and 부산 for a mountain.
+    let endings: &[&str] = match language {
+        "ja" if query.chars().any(is_asian) => &["", "市"],
+        "ko" if query.chars().any(is_asian) => &["", "시", "광역시", "특별시"],
+        _ => &[],
+    };
+    if !endings.is_empty() {
+        let mut found = Vec::new();
+        for ending in endings {
+            found.extend(ask(&format!("{query}{ending}"), 10)?);
+        }
+        return Ok(largest(found));
+    }
+    // It knows Chinese names in Simplified characters: one written in Traditional ones is looked for as both.
+    let simplified = if language == "zh" { platform::chinese_as(query, false).filter(|q| q != query) } else { None };
+    for query in std::iter::once(query.to_string()).chain(simplified) {
+        if let Some(f) = ask(&query, 1)?.into_iter().next() {
+            return Ok(Some(f));
+        }
+    }
+    Ok(None)
+}
+
 /// Finds a place by name, or by coordinates written as "latitude, longitude".
 /// Ok(None) when there is no such place.
 pub(crate) fn locate(city: &str, lang: Lang) -> Result<Option<Place>, String> {
@@ -281,42 +378,26 @@ pub(crate) fn locate(city: &str, lang: Lang) -> Result<Option<Place>, String> {
     if let Some((latitude, longitude)) = coordinates(&name) {
         return Ok(Some(Place { name, latitude, longitude, zone: None }));
     }
-    #[derive(Deserialize)]
-    struct Reply {
-        #[serde(default)]
-        results: Vec<Found>,
-    }
-    #[derive(Deserialize)]
-    struct Found {
-        name: String,
-        latitude: f64,
-        longitude: f64,
-        #[serde(default)]
-        timezone: Option<String>,
-    }
     // The geocoder knows places by their own name: "Springfield, IL" is looked up as "Springfield".
     let query = name.split(',').next().unwrap_or(&name).trim();
-    // It finds names only in the language asked for and English: a name written
-    // in Chinese is looked for in Chinese too, whatever the language shown.
-    let mut languages = vec![if lang.is_chinese() { "zh" } else { "en" }];
-    if !query.is_ascii() && !lang.is_chinese() {
-        languages.push("zh");
-    }
-    // It knows Chinese names in Simplified characters: one written in Traditional ones is looked for as both.
-    let mut queries = vec![query.to_string()];
-    queries.extend(platform::chinese_as(query, false).filter(|q| q != query));
-    for language in languages {
-        for query in &queries {
-            let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language={language}&format=json", encode(query));
-            let reply: Reply = serde_json::from_slice(&get(&url, TIMEOUT)?).map_err(|e| e.to_string())?;
-            if let Some(f) = reply.results.into_iter().next() {
-                // Its Chinese names are in Simplified characters too.
-                let name = match lang {
-                    Lang::ZhHant => platform::chinese_as(&f.name, true).unwrap_or(f.name),
-                    _ => f.name,
-                };
-                return Ok(Some(Place { name, latitude: f.latitude, longitude: f.longitude, zone: f.timezone }));
-            }
+    // In Japanese and Korean it has the well-known cities by names too long,
+    // such as 서울특별시, or not at all: they are looked up in English.
+    let well_known = crate::zones::well_known(query).filter(|_| matches!(lang, Lang::Ja | Lang::Ko)).map(|(en, zh, _)| (*en, (lang.strings().named)(en, zh)));
+    let bare = query.strip_suffix(['市', '町', '시']).unwrap_or(query);
+    let (query, shown) = match well_known.or_else(|| BY_OTHER_NAMES.iter().find(|(name, _)| *name == bare).map(|&(name, other)| (other, name))) {
+        Some((query, shown)) => (query, Some(shown.to_string())),
+        None => (query, None),
+    };
+    for language in languages(query, lang) {
+        if let Some(f) = ask(query, language)? {
+            let name = match lang {
+                _ if shown.is_some() => shown.unwrap_or_default(),
+                // Its Chinese names are in Simplified characters.
+                Lang::ZhHant => platform::chinese_as(&f.name, true).unwrap_or(f.name),
+                Lang::Ko => ["특별시", "광역시"].iter().find_map(|end| f.name.strip_suffix(end)).unwrap_or(&f.name).to_string(),
+                _ => f.name,
+            };
+            return Ok(Some(Place { name, latitude: f.latitude, longitude: f.longitude, zone: f.timezone }));
         }
     }
     Ok(None)
@@ -462,6 +543,27 @@ mod tests {
         let polar = sun("2026-12-20", Some("2026-12-20T00:00"), Some("2026-12-20T00:00"), Some(0.0));
         assert_eq!(polar, Some(Sun { day, rise: None, set: None, daylight: 0.0 }));
         assert_eq!(wall_seconds("1970-01-02T01:30"), Some(86_400 + 5400));
+    }
+
+    #[test]
+    fn a_name_is_looked_for_in_the_languages_of_its_script() {
+        assert_eq!(languages("Chicago", Lang::Ja), ["ja"]);
+        assert_eq!(languages("北京", Lang::ZhHant), ["zh", "ja"]);
+        assert_eq!(languages("那覇", Lang::Ja), ["ja", "zh"]);
+        assert_eq!(languages("さいたま", Lang::En), ["en", "ja"]);
+        assert_eq!(languages("부산", Lang::ZhHans), ["zh", "ko"]);
+        assert_eq!(languages("São Tomé", Lang::En), ["en", "zh"]);
+    }
+
+    #[test]
+    fn the_town_with_the_most_people_is_meant() {
+        // As the geocoder answers for 부산 and 부산광역시.
+        let found = r#"[{"name":"부산","latitude":35.0,"longitude":127.4,"feature_code":"MT"},
+            {"name":"부산","latitude":34.8,"longitude":126.4,"feature_code":"PPL"},
+            {"name":"부산광역시","latitude":35.1,"longitude":129.0,"feature_code":"PPLA","population":3285147,"timezone":"Asia/Seoul"}]"#;
+        let found: Vec<Found> = serde_json::from_str(found).unwrap();
+        assert_eq!(largest(found).unwrap().name, "부산광역시");
+        assert!(largest(Vec::new()).is_none());
     }
 
     #[test]

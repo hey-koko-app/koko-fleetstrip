@@ -227,7 +227,11 @@ impl Engine {
                             Ok(Command::Language(l)) => w.change(|s| s.language = l),
                             Ok(Command::Appearance(a)) => w.change(|s| s.appearance = a),
                             Ok(Command::Font(f)) => w.change(|s| s.font = f),
-                            Ok(Command::Window(k)) => w.change(|s| s.window.choose(k)),
+                            Ok(Command::Window(k)) => {
+                                // Turned on or off by hand, the window stands in for no panel any more.
+                                let stood_in = std::mem::take(&mut w.stand_in);
+                                w.change(|s| s.window.choose(k)) || stood_in
+                            }
                             Ok(Command::WindowSize(n)) => w.change(|s| s.window.size = n),
                             Ok(Command::WindowResized(n, number)) => {
                                 w.window_resize = number;
@@ -518,6 +522,12 @@ struct Worker {
     next_look: Instant,
     /// The ID of the panel connected, or last connected, whose settings and shape hold.
     in_use: Option<String>,
+    /// Whether the panels plugged in have been looked at yet.
+    looked: bool,
+    /// Whether the floating window shows though the settings have it off, because
+    /// no panel was found when FleetStrip started: until the window is turned on
+    /// or off, also once a panel connects.
+    stand_in: bool,
     /// When the last second was drawn, by the clock that stops while the computer sleeps and the one that does not.
     last_tick: (Instant, SystemTime),
     calibrate_until: Option<Instant>,
@@ -625,6 +635,8 @@ impl Worker {
             found: Vec::new(),
             next_look: Instant::now(),
             in_use: None,
+            looked: false,
+            stand_in: false,
             last_tick: (Instant::now(), SystemTime::now()),
             calibrate_until: None,
             history: HashMap::new(),
@@ -720,7 +732,7 @@ impl Worker {
 
     fn shown_layouts(&self) -> (usize, Vec<Board>) {
         let panel = self.panel.is_some().then(|| self.panel_board());
-        let window = if floating::supported() { self.store.current.window.show } else { WindowKind::Off };
+        let window = if floating::supported() { self.window_shows() } else { WindowKind::Off };
         (self.showing(), on_show(panel, window, self.strip_board()))
     }
 
@@ -1049,7 +1061,7 @@ impl Worker {
             appearance: s.appearance,
             font: s.font.clone(),
             lang: self.lang,
-            window: s.window.clone(),
+            window: WindowSettings { show: self.window_shows(), ..s.window.clone() },
             window_resize: self.window_resize,
             desktops: self.desktops.iter().map(|d| d.name.clone()).collect(),
             desktop: self.current(),
@@ -1383,9 +1395,9 @@ impl Worker {
     /// per unit (50% on a Retina screen), with the panel lying down, is drawn
     /// once, on the panel's canvas.
     fn draw_window(&mut self) -> bool {
-        let ws = &self.store.current.window;
+        let (ws, show) = (&self.store.current.window, self.window_shows());
         let editing = self.edit.as_ref().map(|(v, f)| (v.board, *f));
-        if !floating::supported() || (editing.is_none() && ws.show == WindowKind::Off) {
+        if !floating::supported() || (editing.is_none() && show == WindowKind::Off) {
             self.window = None;
             return false;
         }
@@ -1394,7 +1406,7 @@ impl Worker {
             return false;
         }
         let strip = self.strip_board();
-        let shown = if ws.show == WindowKind::Square { Board::Square } else { strip };
+        let shown = if show == WindowKind::Square { Board::Square } else { strip };
         let (board, fraction) = editing.unwrap_or((shown, ws.fraction()));
         let scale = (fraction * self.backing.clamp(1.0, 4.0)) as f32;
         let shared = editing.is_none() && board == strip && scale == 1.0 && board == Board::Strip && self.panel_board() == board;
@@ -1444,11 +1456,11 @@ impl Worker {
     /// counts as seen and the app it runs in comes to the front. Returns true
     /// if the picture changes.
     fn click(&mut self, (fx, fy): (f64, f64)) -> bool {
-        let ws = &self.store.current.window;
-        if self.edit.is_some() || ws.show == WindowKind::Off {
+        let show = self.window_shows();
+        if self.edit.is_some() || show == WindowKind::Off {
             return false;
         }
-        let board = if ws.show == WindowKind::Square { Board::Square } else { self.strip_board() };
+        let board = if show == WindowKind::Square { Board::Square } else { self.strip_board() };
         let (w, h) = board.size();
         let (x, y) = (fx as f32 * w as f32, fy as f32 * h as f32);
         let items = self.items(board);
@@ -1477,6 +1489,7 @@ impl Worker {
             return false;
         }
         self.next_look = now + LOOK;
+        let first = !std::mem::replace(&mut self.looked, true);
         let listed = panel::list();
         let failed = listed.as_ref().err().cloned();
         self.found = listed.unwrap_or_default();
@@ -1509,7 +1522,17 @@ impl Worker {
             eprintln!("FleetStrip: {}", problem.unwrap_or(PanelError::NotFound));
         }
         self.state = new;
+        // With no panel to show them on when FleetStrip starts, the pictures show in the floating window.
+        if first && floating::supported() && self.store.current.window.show == WindowKind::Off {
+            eprintln!("FleetStrip: no panel, showing the floating window");
+            self.stand_in = true;
+        }
         false
+    }
+
+    /// What the floating window shows, also while it stands in for a panel not found.
+    fn window_shows(&self) -> WindowKind {
+        self.store.current.window.shows(self.stand_in)
     }
 
     fn connected(&mut self, panel: Panel) {

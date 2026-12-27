@@ -397,6 +397,12 @@ impl WindowSettings {
         }
     }
 
+    /// What the window shows: what was chosen, or, while it stands in for a
+    /// panel not found, what turning it on would show.
+    pub fn shows(&self, stand_in: bool) -> WindowKind {
+        if stand_in && self.show.is_off() { self.toggled() } else { self.show }
+    }
+
     /// The size as a fraction, the nearest allowed one for a value typed by hand.
     pub fn fraction(&self) -> f64 {
         let size = Self::SIZES.into_iter().min_by_key(|s| s.abs_diff(self.size)).unwrap_or(50);
@@ -1142,5 +1148,19 @@ panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (
         let text = toml::to_string(&w).unwrap();
         assert!(text.contains("last = \"square\""), "{text}");
         assert_eq!(toml::from_str::<WindowSettings>(&text).unwrap().toggled(), WindowKind::Square);
+    }
+
+    #[test]
+    fn the_window_standing_in_for_a_panel_shows_what_turning_it_on_would() {
+        let mut w = WindowSettings::default();
+        assert_eq!(w.shows(false), WindowKind::Off);
+        assert_eq!(w.shows(true), WindowKind::Strip);
+        w.choose(WindowKind::Square);
+        w.choose(WindowKind::Off);
+        assert_eq!(w.shows(true), WindowKind::Square);
+        // One turned on shows what was chosen.
+        w.choose(WindowKind::Strip);
+        assert_eq!(w.shows(true), WindowKind::Strip);
+        assert_eq!(w.shows(false), WindowKind::Strip);
     }
 }

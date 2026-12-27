@@ -17,7 +17,7 @@ need more, which FleetStrip uses once it is there:
 
 | For | Ubuntu's packages |
 |---|---|
-| Chinese | `fonts-noto-cjk` |
+| Chinese, Japanese and Korean | `fonts-noto-cjk` |
 | Weather, air quality, stocks | `curl` |
 | Codex threads | `sqlite3` |
 | Videos | `ffmpeg` |

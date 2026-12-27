@@ -97,8 +97,8 @@ and the comments on top of the file say what there is to set.
   The temperature, the power and the fan shown are the GPU's.
 - Windows counts no load average: the load shown is how many CPUs were busy,
   averaged over the last minute.
-- Fonts not installed, such as the Mac's, give way to Segoe UI Variable and
-  Microsoft YaHei.
+- Fonts not installed, such as the Mac's, give way to Segoe UI Variable,
+  Microsoft YaHei, Yu Gothic for Japanese and Malgun Gothic for Korean.
 - Pictures in the media widget can be JPEG, PNG, BMP, TIFF and GIF, and HEIC,
   WebP and AVIF where their extensions from the Microsoft Store are installed.
   Animated ones move: GIF, PNG and WebP.

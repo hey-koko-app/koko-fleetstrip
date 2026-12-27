@@ -76,8 +76,9 @@ Choose **Settings…** in the menu. Every change applies at once.
 
 - **Panel**: whether the panel is connected, its model and its serial number, in
   full; select the text to copy it.
-- **Language**: match the system, English, 简体中文 or 繁體中文 (as written in
-  Taiwan; matching the system, also for Chinese of Hong Kong and Macau).
+- **Language**: match the system, English, 简体中文, 繁體中文 (as written in
+  Taiwan; matching the system, also for Chinese of Hong Kong and Macau),
+  日本語 or 한국어.
 - **Appearance** of the panel and the floating window: match the system, light
   or dark.
 - **Font for letters & digits** and **Font for Chinese**: the fonts every
@@ -89,8 +90,14 @@ Choose **Settings…** in the menu. Every change applies at once.
   is greyed out; Yuanti SC, Lantinghei SC, Kaiti SC, Hannotate SC and HanziPen
   SC are among the fonts macOS downloads by itself, and Font Book downloads
   them at once. Until a font is there, the default stands in for it. A
-  character neither font has, such as Korean, Thai or Arabic, is drawn in the
+  character no font chosen has, such as Thai or Arabic, is drawn in the
   font macOS itself would use for it; emoji still show as a box.
+  In Japanese and Korean the second choice is the font for that language
+  instead, which its Chinese characters are then written in too. For Japanese:
+  Hiragino Sans (the default), Hiragino Maru Gothic (rounded, in one weight),
+  YuGothic, Tsukushi A Round Gothic, Hiragino Mincho, YuMincho or Klee; for
+  Korean: Apple SD Gothic Neo (the default), Nanum Gothic, Nanum Myeongjo,
+  AppleMyungjo or BM Jua. Each language keeps its own choice.
 - **Start at login**.
 - **Edit Settings File…**: opens the [settings file](#the-settings-file), where
   the machines and a few more settings are listed.
@@ -156,7 +163,7 @@ seconds. (Settings from earlier versions, in
 `~/Library/Application Support/FleetStrip`, are copied there once.)
 
 ```toml
-language = "auto"      # auto, en, zh-Hans, zh-Hant
+language = "auto"      # auto, en, zh-Hans, zh-Hant, ja, ko
 appearance = "auto"    # auto, light, dark
 
 [display]
@@ -421,7 +428,7 @@ write them, separated by commas; this Mac's own time is shown as its time
 zone's city.
 
 A city's time zone is found without the network when it is a well-known city,
-in English or Chinese (Beijing, 北京), a city a time zone is named after
+in any of the languages (Beijing, 北京, 베이징), a city a time zone is named after
 (Tokyo, New York), or a time zone written as such (`Asia/Tokyo`, `UTC`); any
 other city is looked up once with Open-Meteo's geocoding. The time there then
 follows macOS's own time zone rules, summer time included.
@@ -568,7 +575,7 @@ exchanges' quotes are delayed.
 
 ```toml
 [stocks]
-rising = "auto"  # the colour of a rise: auto (red in Chinese, as markets in China show it, green otherwise), green, red
+rising = "auto"  # the colour of a rise: auto (red in Chinese, Japanese and Korean, as markets there show it, green otherwise), green, red
 ```
 
 Weather, air quality and quotes are read over https with the system's `curl`, and only while
@@ -586,8 +593,12 @@ comes once it counts the days since. While editing, right-click it for
 every year, a month and day such as `12-25`, a festival or solar term by name
 (`Spring Festival`, `Mid-Autumn Festival`, `Winter Solstice`, or in Chinese,
 `春节` or `春節`, `中秋`, `冬至`), or a lunar date such as `lunar 3-8` (in
-Chinese, `农历 3-8` or `農曆 3-8`). A festival or
-solar term names the countdown unless you name it.
+Chinese, `农历 3-8` or `農曆 3-8`; in Japanese `中国暦 3-8`, in Korean
+`중국 음력 3-8`). A festival or solar term names the countdown unless you name it.
+
+Festivals and lunar dates are always the Chinese calendar's. Korea's own
+calendar and Japan's old one can be a day behind it: in 2027 the Chinese New
+Year is on February 6 and Korea's on February 7. For 설날 or 추석, write the date.
 
 ```toml
 widget = "countdown"
@@ -609,8 +620,10 @@ under it its festival or solar term, a festival kept on the same day every year
 (New Year's Day, National Day, Christmas and the like; in Traditional Chinese,
 none kept in mainland China alone), or else its lunar date,
 from the same tables as the Chinese calendar's. Where there is no such line,
-in English and on the smaller cards, a small dot under a day marks a festival
-(orange) or a solar term (green).
+in the other languages and on the smaller cards, a small dot under a day marks a festival
+(orange) or a solar term (green). In Japanese and Korean the festivals marked
+are the country's own holidays on the same day every year, not those that move,
+such as Coming of Age Day or Chuseok.
 
 ### Chinese Calendar
 

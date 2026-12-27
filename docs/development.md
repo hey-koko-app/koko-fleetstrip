@@ -30,7 +30,7 @@ each name.
 
 Options:
 
-- `--lang en|zh-Hans|zh-Hant` and `--appearance light|dark`.
+- `--lang en|zh-Hans|zh-Hant|ja|ko` and `--appearance light|dark`.
 - `--scale 1.5` draws at that many pixels per unit, as the floating window does.
 - `--vertical` draws the panel's picture standing, as for a panel on its end.
 - `--panel 1280x480` draws the picture for a panel of that many pixels, with the
@@ -113,7 +113,7 @@ window of X's shows.
 | `src/codex_usage.rs` | How much of the ChatGPT plan's Codex limits is used, asked of `codex app-server` |
 | `src/codex_tokens.rs` | The tokens Codex used on this Mac, counted from its thread files |
 | `src/media.rs` | Pictures and videos for the media widget, taking turns and playing. macOS reads them with ImageIO and AVFoundation, Windows with WIC and Media Foundation, Linux with the [image](https://crates.io/crates/image) crate, libheif and `ffmpeg` (`src/platform/`) |
-| `src/i18n.rs` | Every word the user sees, per language |
+| `src/i18n.rs`, `src/i18n/` | Every word the user sees, per language |
 | `src/theme.rs` | Light and dark colours |
 | `src/render/` | Drawing and text on a CPU canvas ([tiny-skia](https://crates.io/crates/tiny-skia), [rustybuzz](https://crates.io/crates/rustybuzz)) |
 | `src/output.rs` | Rotation, padding, and JPEG or raw encoding ([mozjpeg](https://crates.io/crates/mozjpeg)) |
@@ -126,6 +126,10 @@ window of X's shows.
 
 ## Translations
 
-All user-facing text lives in [`src/i18n.rs`](../src/i18n.rs): one `Strings`
-table per language. To add a language, add a table and a `Lang` variant; code
-comments and logs stay in English.
+All user-facing text lives in [`src/i18n.rs`](../src/i18n.rs) and
+[`src/i18n/`](../src/i18n): one `Strings` table per language. To add a language,
+add a table and a variant of `Lang` and of `config::Language`; its names of
+cities, stars and constellations go in a list of its own, as in
+[`ja.rs`](../src/i18n/ja.rs), and its font in `settings_window::Script` if letters
+do not write it. Then look at every widget at every size with `fleetstrip
+snapshot`: the cards are small. Code comments and logs stay in English.

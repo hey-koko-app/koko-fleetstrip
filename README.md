@@ -32,7 +32,7 @@ you run, such as a cluster of NVIDIA DGX Sparks.
   for the widgets that need to, once you add one: weather, sunrise and sunset,
   air quality, stocks, Claude and Codex usage, and a clock's city it does not
   know.
-- **English, 简体中文 and 繁體中文, light and dark.**
+- **English, 简体中文, 繁體中文, 日本語 and 한국어, light and dark.**
 
 ## Widgets
 

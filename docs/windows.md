@@ -52,7 +52,8 @@ On Windows itself it takes Rust with the C++ build tools it asks for, and
 ## The floating window
 
 **Floating Window** in the menu shows the panel's picture on your screen, above
-other windows; it works without a panel, too.
+other windows; it works without a panel, too, and comes on by itself when
+FleetStrip starts and finds none.
 
 - Drag it anywhere; near an edge of the screen it snaps to it.
 - With the mouse over it, two buttons show on its corners: the upper one turns

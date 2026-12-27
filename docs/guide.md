@@ -138,6 +138,10 @@ its top-right corner, which turns the window off, and a button with a double
 arrow on its bottom-right corner: drag it to make the window 75%, 50% or 25%,
 or click it to choose one from a menu.
 
+When FleetStrip starts and finds no panel, the floating window comes on by
+itself, without changing the setting: it stays on until you turn it off, also
+once a panel connects, and the next start goes by the setting again.
+
 **Desktops**
 
 - **Take turns**: have the desktops come on one after another; see

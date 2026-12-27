@@ -56,8 +56,9 @@ whenever you log in. After you log out, the service goes on without a desktop.
 - Without an icon, start FleetStrip once more: that opens the settings. The
   floating window has the menu, too, on a right-click.
 - **Floating Window** shows the panel's picture above other windows, also without
-  a panel. Drag it anywhere; near an edge of the screen it snaps to it. With the
-  mouse over it, two buttons show on its corners: the upper one turns it off;
+  a panel: it comes on by itself when FleetStrip starts and finds none. Drag it
+  anywhere; near an edge of the screen it snaps to it. With the mouse over it,
+  two buttons show on its corners: the upper one turns it off;
   drag the lower one to resize it, or click it to choose a size. The wheel goes to
   the next desktop or the one before.
 - **Edit Layout…** opens the desktop shown in this window, large, to drag its

@@ -292,7 +292,8 @@ for its menu and windows. `scripts/setup-linux.sh uninstall` takes it away again
 On a Mac:
 
 1. FleetStrip lives in the menu bar. Plug in the panel, or choose
-   **Floating Window** to see it on screen.
+   **Floating Window** to see it on screen; started with no panel, FleetStrip
+   shows the floating window by itself.
 2. To add your machines, choose **Settings… ▸ General ▸ Edit Settings File…**
    and list them. Each needs to accept `ssh` with a key:
 

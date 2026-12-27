@@ -15,7 +15,7 @@ Usage:
   fleetstrip install [--dir DIR]   Windows: install it, or this version over an earlier one, for you
                                    alone: into the Start menu and the list of installed apps
   fleetstrip uninstall [--purge]   Windows: take it away again; --purge, with its settings
-  fleetstrip snapshot OUT.png [MODE] [--lang en|zh-Hans|zh-Hant] [--appearance light|dark] [--scale N]
+  fleetstrip snapshot OUT.png [MODE] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N]
                               [--vertical|--horizontal] [--edit] [--panel WIDTHxHEIGHT]
                                    draw one picture to a PNG without the panel;
                                    MODE is local, live (default), demo, demo-local, demo-widgets,

@@ -266,7 +266,7 @@ pub fn sensors(c: &mut Canvas, t: &Strings, m: &LocalSnapshot, r: Rect) {
     if r.w < NARROW {
         let (l, right) = (r.x + TILE_PAD, r.max_x() - TILE_PAD);
         let step = (r.h - 20.0) / 3.0;
-        let sizes = [(34.0, 16.0), (30.0, 15.0), (26.0, 14.0), (22.0, 12.0)];
+        let sizes = [(34.0, 16.0), (30.0, 15.0), (26.0, 14.0), (22.0, 12.0), (18.0, 11.0)];
         for (i, (name, v, unit, state)) in stats.iter().enumerate() {
             let y = r.y + 10.0 + step * (i as f32 + 0.5) + 10.0;
             if i > 0 {

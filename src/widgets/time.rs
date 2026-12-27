@@ -316,7 +316,9 @@ fn when(date: &str) -> Option<When> {
 }
 
 /// A festival or solar term named in a language FleetStrip speaks ("Spring
-/// Festival", "中秋", "冬至"), or a lunar date written "lunar 8-15", "农历 8-15" or "農曆 8-15".
+/// Festival", "中秋", "冬至"), or a lunar date written "lunar 8-15", "农历 8-15",
+/// "農曆 8-15", "中国暦 8-15" or "중국 음력 8-15". Not "旧暦" or "음력" alone:
+/// Japan's and Korea's months can begin a day after China's, as in February 2027.
 fn chinese(date: &str) -> Option<Yearly> {
     for t in Lang::ALL.map(Lang::strings) {
         if let Some(&f) = Festival::ALL.iter().find(|&&f| (t.festival)(f).eq_ignore_ascii_case(date)) {
@@ -327,7 +329,7 @@ fn chinese(date: &str) -> Option<Yearly> {
         }
     }
     let lower = date.to_lowercase();
-    let rest = ["lunar", "农历", "農曆"].iter().find_map(|p| lower.strip_prefix(p))?.trim();
+    let rest = ["lunar", "农历", "農曆", "中国暦", "農暦", "중국 음력"].iter().find_map(|p| lower.strip_prefix(p))?.trim();
     let (m, d) = rest.split_once(['-', '/', '.'])?;
     let (m, d) = (m.trim().parse::<u32>().ok()?, d.trim().parse::<u32>().ok()?);
     ((1..=12).contains(&m) && (1..=30).contains(&d)).then_some(Yearly::Lunar(m, d))
@@ -472,6 +474,11 @@ mod tests {
         assert_eq!(when("春節"), Some(When::Chinese(Yearly::Festival(Festival::SpringFestival))));
         assert_eq!(when("穀雨"), Some(When::Chinese(Yearly::Term(7))));
         assert_eq!(when("农历 13-1"), None);
+        assert_eq!((when("中国暦 8-15"), when("중국 음력 8-15")), (when("lunar 8-15"), when("lunar 8-15")));
+        assert_eq!((when("啓蟄"), when("동지")), (Some(When::Chinese(Yearly::Term(4))), Some(When::Chinese(Yearly::Term(23)))));
+        assert_eq!((when("春節"), when("춘절")), (when("Spring Festival"), when("Spring Festival")));
+        // Korea's own New Year and lunar calendar, which may be a day apart from China's.
+        assert_eq!((when("설날"), when("음력 1-1"), when("旧暦 1-1")), (None, None, None));
     }
 
     #[test]

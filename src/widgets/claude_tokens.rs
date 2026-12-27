@@ -38,15 +38,6 @@ fn sum(days: &[Count]) -> Count {
     })
 }
 
-/// A number of tokens in a line of text: "1.52M", "152 万".
-fn tokens(t: &Strings, n: u64) -> String {
-    match (t.token_count)(n) {
-        (n, "") => n,
-        (n, unit) if unit.is_ascii() => format!("{n}{unit}"),
-        (n, unit) => format!("{n} {unit}"),
-    }
-}
-
 /// "$0.42", "$129", "$1,234"; with a "+" when some tokens have no price.
 fn dollars(c: &Count) -> String {
     let v = c.cost;
@@ -116,7 +107,7 @@ fn line(c: &mut Canvas, t: &Strings, look: &Look, today: &Count, r: Rect) {
     let vw = c.value(&n, unit, right, r.y + 31.0, 24.0, 15.0, th.ink, Align::Right);
     c.text_max(t.tokens_today, l + 14.0, r.y + 30.0, s(17.0).color(th.ink2), right - l - 14.0 - vw - 8.0);
     let cw = if look.priced { c.text(&dollars(today), right, r.y + 66.0, s(15.0).semibold().color(th.ink2).right()) } else { -10.0 };
-    let output = format!("{} {}", t.tokens_output, tokens(t, today.output));
+    let output = format!("{} {}", t.tokens_output, t.tokens(today.output));
     let size = fit(c, &output, &[15.0, 14.0, 13.0], Weight::Medium, right - l - cw - 10.0);
     c.text_max(&output, l, r.y + 66.0, s(size).color(th.ink3), right - l - cw - 10.0);
 }
@@ -160,14 +151,14 @@ fn tile(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, r: Rect) {
     let (l, right) = (r.x + 20.0, r.max_x() - 20.0);
     let w = right - l;
     c.dot(l + 6.0, r.y + 30.0, 6.0, look.color, false);
-    let size = fit(c, look.title, &[20.0, 18.0, 16.0], Weight::Semibold, w - 20.0);
+    let size = fit(c, look.title, &[20.0, 18.0, 16.0, 14.5, 13.5], Weight::Semibold, w - 20.0);
     c.text_max(look.title, l + 20.0, r.y + 37.0, s(size).semibold().color(th.ink2), w - 20.0);
     let (n, unit) = (t.token_count)(today.total());
     c.value_fit(&n, unit, l - 2.0, r.y + 96.0, &[(52.0, 24.0), (44.0, 20.0), (38.0, 18.0)], w, th.ink, Align::Left);
-    let output = format!("{} · {} {}", t.tokens_today, t.tokens_output, tokens(t, today.output));
+    let output = format!("{} · {} {}", t.tokens_today, t.tokens_output, t.tokens(today.output));
     let size = fit(c, &output, &[15.0, 14.0, 13.0], Weight::Medium, w);
     c.text_max(&output, l, r.y + 126.0, s(size).color(th.ink3), w);
-    let last = if look.priced { (t.tokens_at_api)(&dollars(today)) } else { format!("{} {}", t.tokens_week, tokens(t, sum(&stats.days).total())) };
+    let last = if look.priced { (t.tokens_at_api)(&dollars(today)) } else { format!("{} {}", t.tokens_week, t.tokens(sum(&stats.days).total())) };
     let size = fit(c, &last, &[16.0, 15.0, 14.0], Weight::Semibold, w);
     c.text_max(&last, l, r.y + 154.0, s(size).semibold().color(th.ink2), w);
 }
@@ -186,12 +177,12 @@ fn wide(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
         // Today on the left, the week on the right.
         let w = 150.0;
         c.value_fit(&n, unit, l - 2.0, r.y + 98.0, &[(46.0, 22.0), (40.0, 20.0), (34.0, 17.0)], w, th.ink, Align::Left);
-        let output = format!("{} {}", t.tokens_output, tokens(t, today.output));
+        let output = format!("{} {}", t.tokens_output, t.tokens(today.output));
         c.text_max(&output, l, r.y + 128.0, s(15.0).color(th.ink3), w);
         let last = if look.priced {
             (t.tokens_at_api)(&dollars(today))
         } else {
-            format!("{} {}", t.tokens_cache_read, tokens(t, today.cache_read))
+            format!("{} {}", t.tokens_cache_read, t.tokens(today.cache_read))
         };
         let size = fit(c, &last, &[15.0, 14.0, 13.0], Weight::Semibold, w);
         c.text_max(&last, l, r.y + 154.0, s(size).semibold().color(th.ink2), w);
@@ -221,7 +212,7 @@ fn wide(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
     for (i, (label, n)) in parts.into_iter().enumerate() {
         let x = l + w * i as f32;
         c.text_max(label, x, r.y + 146.0, s(13.0).color(th.ink3), w - 8.0);
-        c.text_max(&tokens(t, n), x, r.y + 170.0, s(18.0).semibold(), w - 8.0);
+        c.text_max(&t.tokens(n), x, r.y + 170.0, s(18.0).semibold(), w - 8.0);
     }
     // The week, then today's models where there is room.
     let models_room = r.max_y() - (r.y + 290.0);
@@ -233,7 +224,7 @@ fn wide(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
             if y > r.max_y() - 12.0 {
                 break;
             }
-            let value = if look.priced { format!("{} · {}", tokens(t, count.total()), dollars(count)) } else { tokens(t, count.total()) };
+            let value = if look.priced { format!("{} · {}", t.tokens(count.total()), dollars(count)) } else { t.tokens(count.total()) };
             let vw = c.text(&value, right, y, s(15.0).semibold().color(th.ink2).right());
             c.dot(l + 4.0, y - 5.0, 4.0, look.color.alpha(0.7), false);
             c.text_max(&(look.model_name)(id), l + 14.0, y, s(15.0).color(th.ink2), right - l - 14.0 - vw - 10.0);
@@ -248,8 +239,8 @@ fn wide(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
 fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r: Rect) {
     let th = c.theme();
     let caption = |label: &str, n: &Count| match look.priced {
-        true => format!("{label} {} · {}", tokens(t, n.total()), dollars(n)),
-        false => format!("{label} {}", tokens(t, n.total())),
+        true => format!("{label} {} · {}", t.tokens(n.total()), dollars(n)),
+        false => format!("{label} {}", t.tokens(n.total())),
     };
     let (week, month) = (caption(t.tokens_week, &sum(&stats.days)), caption(t.tokens_month, &stats.month));
     let widths = [&week, &month].map(|text| c.text_width(text, 14.0, Weight::Medium));
@@ -285,7 +276,7 @@ fn week(c: &mut Canvas, t: &Strings, look: &Look, stats: &Stats, weekday: u32, r
             c.pill(Rect::new(x, base - h, bw, h), color, Some((bw / 2.0).min(3.0)));
             if Some(ago) == peak {
                 // Over the bar, or as near as it can be inside the card.
-                let text = tokens(t, v);
+                let text = t.tokens(v);
                 let half = c.text_width(&text, 12.0, Weight::Semibold) / 2.0;
                 let cx = (x + bw / 2.0).clamp(r.x + half, (r.max_x() - half).max(r.x + half));
                 c.text(&text, cx, base - h - 5.0, s(12.0).semibold().color(th.ink2).center());

@@ -33,6 +33,10 @@ pub enum Language {
     ZhHans,
     #[serde(rename = "zh-Hant")]
     ZhHant,
+    #[serde(rename = "ja")]
+    Ja,
+    #[serde(rename = "ko")]
+    Ko,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,10 +131,10 @@ impl RotationSettings {
 }
 
 /// The fonts every widget writes in, by their family names as Font Book shows
-/// them: one for letters and digits, and one for each language written in
-/// Chinese characters, under its language tag, as these characters look
-/// different in each. One missing from this Mac falls back to the default;
-/// characters none of them has come from the system's own fonts.
+/// them: one for letters and digits, and one for each language not written in
+/// letters, under its language tag, as Chinese characters look different in
+/// each. One missing from this Mac falls back to the default; characters none
+/// of them has come from the system's own fonts.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
@@ -139,22 +143,22 @@ pub struct FontSettings {
     /// For Simplified Chinese; earlier versions wrote it `chinese`.
     #[serde(rename = "zh-Hans", alias = "chinese")]
     pub chinese: String,
+    #[serde(rename = "ja")]
+    pub japanese: String,
+    #[serde(rename = "ko")]
+    pub korean: String,
 }
 
 impl FontSettings {
     pub const CHINESE: &str = "Yuanti SC";
+    pub const JAPANESE: &str = "Hiragino Sans";
+    pub const KOREAN: &str = "Apple SD Gothic Neo";
     pub const LATIN: &str = "SF Pro Rounded";
-
-    /// The fonts for the languages written in Chinese characters, by language
-    /// tag, in the order a character is looked for in them.
-    pub fn languages(&self) -> [(&'static str, &str); 1] {
-        [("zh-Hans", &self.chinese)]
-    }
 }
 
 impl Default for FontSettings {
     fn default() -> Self {
-        Self { chinese: Self::CHINESE.into(), latin: Self::LATIN.into() }
+        Self { latin: Self::LATIN.into(), chinese: Self::CHINESE.into(), japanese: Self::JAPANESE.into(), korean: Self::KOREAN.into() }
     }
 }
 
@@ -168,7 +172,7 @@ pub struct WeatherSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rising {
-    /// Red in Chinese, as markets in China show it; green otherwise.
+    /// Red in Chinese, Japanese and Korean, as markets there show it; green otherwise.
     #[default]
     Auto,
     Green,
@@ -178,7 +182,7 @@ pub enum Rising {
 impl Rising {
     pub fn red(self, lang: Lang) -> bool {
         match self {
-            Rising::Auto => lang.is_chinese(),
+            Rising::Auto => lang != Lang::En,
             Rising::Green => false,
             Rising::Red => true,
         }
@@ -428,6 +432,8 @@ impl Language {
             Language::En => Lang::En,
             Language::ZhHans => Lang::ZhHans,
             Language::ZhHant => Lang::ZhHant,
+            Language::Ja => Lang::Ja,
+            Language::Ko => Lang::Ko,
         }
     }
 
@@ -436,6 +442,8 @@ impl Language {
             Lang::En => Language::En,
             Lang::ZhHans => Language::ZhHans,
             Lang::ZhHant => Language::ZhHant,
+            Lang::Ja => Language::Ja,
+            Lang::Ko => Language::Ko,
         }
     }
 }
@@ -597,7 +605,7 @@ pub fn render(settings: &Settings) -> Result<String, toml::ser::Error> {
 const HEADER: &str = "\
 # FleetStrip settings. Changes apply a few seconds after saving.
 #
-# language    auto (match the system), en, zh-Hans, zh-Hant
+# language    auto (match the system), en, zh-Hans, zh-Hant, ja, ko
 # appearance  auto (match the system; on Linux without a desktop, dark), light, dark
 # current_desktop  the desktop shown, by name: chosen in the menu, by swiping on the floating window,
 #             or with the command fleetstrip desktop
@@ -642,16 +650,19 @@ const HEADER: &str = "\
 # position  where it was left: [x, y] in points from the top left of the main screen
 #
 # [font]    the fonts every widget writes in, by their family names as Font Book shows them;
-#           one not installed falls back to the default, and what neither has comes from the system's own fonts
+#           one not installed falls back to the default, and what none has comes from the system's own fonts
 # latin     for letters and digits: SF Pro Rounded (the default), New York, Avenir Next, SF Mono ...
 # zh-Hans   for Simplified Chinese: Yuanti SC (the default), PingFang SC, Songti SC, Kaiti SC ...
 #           (earlier versions wrote it chinese)
+# ja        for Japanese: Hiragino Sans (the default), Hiragino Maru Gothic ProN, YuGothic ...
+# ko        for Korean: Apple SD Gothic Neo (the default), Nanum Gothic, AppleMyungjo ...
 #
 # [weather]
 # unit      auto (as in the system's Language & Region settings), celsius or fahrenheit
 #
 # [stocks]
-# rising    the colour of a price that went up: auto (red in Chinese, green otherwise), green or red
+# rising    the colour of a price that went up: auto (red in Chinese, Japanese and
+#           Korean, green otherwise), green or red
 #
 # [claude]  when a Claude Code session on this Mac replies (the Claude Code widget lights up either way)
 # notify    true for a macOS notification
@@ -901,7 +912,7 @@ mod tests {
         let s = Settings {
             language: Language::ZhHans,
             appearance: Appearance::Dark,
-            font: FontSettings { chinese: "Songti SC".into(), latin: "New York".into() },
+            font: FontSettings { chinese: "Songti SC".into(), latin: "New York".into(), japanese: "Klee".into(), ..Default::default() },
             rotation: RotationSettings { minutes: 10 },
             display: DisplaySettings { orientation: Orientation::Vertical, rotate_180: true, ..Default::default() },
 panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (1280, 480), brightness: Some(50), ..Default::default() }],
@@ -969,6 +980,11 @@ panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (
         let hant: Settings = toml::from_str("language = \"zh-Hant\"\n").unwrap();
         assert_eq!((hant.language, hant.language.resolve()), (Language::ZhHant, Lang::ZhHant));
         assert!(render(&hant).unwrap().contains("language = \"zh-Hant\""));
+        for (tag, lang) in [("ja", Lang::Ja), ("ko", Lang::Ko)] {
+            let s: Settings = toml::from_str(&format!("language = \"{tag}\"\n")).unwrap();
+            assert_eq!((s.language.resolve(), Language::of(lang)), (lang, s.language));
+            assert!(render(&s).unwrap().contains(&format!("language = \"{tag}\"")));
+        }
     }
 
     #[test]

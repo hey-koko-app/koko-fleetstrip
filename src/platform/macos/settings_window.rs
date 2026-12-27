@@ -3,11 +3,11 @@
 //! settings while it is open, and is made again in another language, or when
 //! a desktop is added or removed.
 
-use crate::config::{Appearance, BRIGHTNESS_MIN, Language, Orientation, ReplySettings, RotationSettings, WindowKind, WindowSettings};
+use crate::config::{Appearance, BRIGHTNESS_MIN, FontSettings, Language, Orientation, ReplySettings, RotationSettings, WindowKind, WindowSettings};
 use crate::engine::{self, Status};
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, CHINESE_FONTS, Change, LATIN_FONTS, Script, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, snap};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -568,10 +568,7 @@ fn check(button: &NSButton, on: bool) {
 /// The items for a script's fonts: those offered, greyed out where this Mac
 /// lacks them, one more for `chosen` if it is another, and one to ask for others.
 fn font_items(t: &Strings, script: Script, chosen: &str) -> Vec<Item<Option<String>>> {
-    let offered: Vec<(&str, &str)> = match script {
-        Script::Chinese => CHINESE_FONTS.map(|(family, chinese)| (family, (t.named)(family, chinese))).to_vec(),
-        Script::Latin => LATIN_FONTS.map(|family| (family, family)).to_vec(),
-    };
+    let offered = script.offered(t);
     let mut items: Vec<_> = offered
         .iter()
         .map(|&(family, title)| Some((Some(family.to_string()), title.to_string(), platform::font_family(family).is_some())))
@@ -584,10 +581,10 @@ fn font_items(t: &Strings, script: Script, chosen: &str) -> Vec<Item<Option<Stri
     items
 }
 
-/// A font as the items have it: one offered may be written in any case in the settings file.
-fn font_as_offered(chosen: &str) -> String {
-    let mut offered = CHINESE_FONTS.iter().map(|(family, _)| *family).chain(LATIN_FONTS);
-    offered.find(|family| family.eq_ignore_ascii_case(chosen)).unwrap_or(chosen).to_string()
+/// The font chosen for a script as the items have it: one offered may be written in any case in the settings file.
+fn font_as_offered(t: &Strings, script: Script, fonts: &FontSettings) -> String {
+    let chosen = script.font(fonts);
+    script.offered(t).into_iter().map(|(family, _)| family).find(|family| family.eq_ignore_ascii_case(chosen)).unwrap_or(chosen).to_string()
 }
 
 /// The items for the panels plugged in, or one that says there is none.
@@ -657,8 +654,9 @@ struct Contents {
     general: Retained<NSGridView>,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
-    chinese: Choice<Option<String>>,
     latin: Choice<Option<String>>,
+    /// The font for the language's own script.
+    own: Choice<Option<String>>,
     login: Retained<NSButton>,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
@@ -698,11 +696,12 @@ impl Contents {
         let appearance = make.choice(appearances.map(|(a, title)| Some((a, item(title), true))).to_vec(), Change::Appearance);
         general.row(&(t.field)(t.appearance), &appearance.button);
         // The font for letters and digits first: every language's text has them.
-        let latin = make.choice(font_items(t, Script::Latin, &font_as_offered(&s.font.latin)), |f| Change::Font(Script::Latin, f));
+        let latin = make.choice(font_items(t, Script::Latin, &font_as_offered(t, Script::Latin, &s.font)), |f| Change::Font(Script::Latin, f));
         general.row(&(t.field)(t.font_latin_title), &latin.button);
         general.new_group();
-        let chinese = make.choice(font_items(t, Script::Chinese, &font_as_offered(&s.font.chinese)), |f| Change::Font(Script::Chinese, f));
-        general.row(&(t.field)(t.font_chinese_title), &chinese.button);
+        let script = Script::of(s.lang);
+        let own = make.choice(font_items(t, script, &font_as_offered(t, script, &s.font)), move |f| Change::Font(script, f));
+        general.row(&(t.field)(t.font_own_title), &own.button);
         let login = make.toggle(t.start_at_login, Change::StartAtLogin);
         general.under(&login);
         general.new_group();
@@ -790,8 +789,8 @@ impl Contents {
             general: general_form,
             language,
             appearance,
-            chinese,
             latin,
+            own,
             login,
             panels,
             panels_made: RefCell::new(s.panels.clone()),
@@ -820,8 +819,8 @@ impl Contents {
         }
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
-        for (script, choice, font) in [(Script::Chinese, &self.chinese, &s.font.chinese), (Script::Latin, &self.latin, &s.font.latin)] {
-            let font = font_as_offered(font);
+        for (script, choice) in [(Script::Latin, &self.latin), (Script::of(self.lang), &self.own)] {
+            let font = font_as_offered(t, script, &s.font);
             if !choice.select(&Some(font.clone())) {
                 choice.fill(font_items(t, script, &font));
                 choice.select(&Some(font));

@@ -3,7 +3,9 @@
 
 use super::{text, wide};
 use crate::config::FontSettings;
+use crate::i18n::Lang;
 use crate::platform::{FaceSource, Faces, FontSet, map_file};
+use crate::settings_window::Script;
 use rustybuzz::ttf_parser::{Face, Tag, fonts_in_collection, name_id};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,9 +13,11 @@ use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegEnumValueW, RegOpenKeyExW};
 
-/// What stands in for fonts not installed, the first there is: for letters and digits, and for Chinese.
+/// What stands in for fonts not installed, the first there is: for letters and digits, and for each language.
 const LATIN: [&str; 3] = ["Segoe UI Variable", "Segoe UI", "Arial"];
 const CHINESE: [&str; 4] = ["Microsoft YaHei", "DengXian", "SimHei", "SimSun"];
+const JAPANESE: [&str; 3] = ["Yu Gothic", "Meiryo", "MS Gothic"];
+const KOREAN: [&str; 3] = ["Malgun Gothic", "Gulim", "Dotum"];
 
 /// Looked through in turn for characters no font chosen has.
 const REST: [&str; 9] = ["Segoe UI", "Segoe UI Symbol", "Microsoft YaHei", "Microsoft JhengHei", "Yu Gothic", "Malgun Gothic", "Nirmala UI", "Leelawadee UI", "SimSun-ExtB"];
@@ -23,36 +27,36 @@ const WEIGHTS: [f32; 3] = [500.0, 600.0, 700.0];
 
 const LIST: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
 
-/// The fonts `fonts` names, each as the default where it is missing.
-pub fn font_set(fonts: &FontSettings) -> FontSet {
-    static FOUND: Mutex<Option<HashMap<FontSettings, FontSet>>> = Mutex::new(None);
-    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(fonts).cloned()) {
+fn defaults(script: Script) -> &'static [&'static str] {
+    match script {
+        Script::Latin => &LATIN,
+        Script::Chinese => &CHINESE,
+        Script::Japanese => &JAPANESE,
+        Script::Korean => &KOREAN,
+    }
+}
+
+/// The fonts `fonts` names, each as the default where it is missing, in the order `lang` looks through them.
+pub fn font_set(fonts: &FontSettings, lang: Lang) -> FontSet {
+    type Found = HashMap<(FontSettings, Lang), FontSet>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let key = (fonts.clone(), lang);
+    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(&key).cloned()) {
         return set;
     }
-    let first = |chosen: &str, defaults: &[&str]| std::iter::once(chosen).chain(defaults.iter().copied()).find_map(|n| family(n).map(|f| f.1));
-    let chinese = first(&fonts.chinese, &CHINESE);
-    let set = FontSet {
-        latin: first(&fonts.latin, &LATIN).or_else(|| chinese.clone()).unwrap_or_default(),
-        languages: chinese.into_iter().collect(),
-    };
+    let first = |script: Script| std::iter::once(script.font(fonts)).chain(defaults(script).iter().copied()).find_map(|n| family(n).map(|f| f.1));
+    let languages: Vec<Faces> = Script::languages(lang).into_iter().filter_map(first).collect();
+    let set = FontSet { latin: first(Script::Latin).or_else(|| languages.first().cloned()).unwrap_or_default(), languages };
     if let Ok(mut found) = FOUND.lock() {
-        found.get_or_insert_with(HashMap::new).insert(fonts.clone(), set.clone());
+        found.get_or_insert_with(HashMap::new).insert(key, set.clone());
     }
     set
 }
 
-/// The font letters and digits are written in: the one chosen, or what stands in for it.
-pub fn latin_in_use(fonts: &FontSettings) -> String {
-    in_use(&fonts.latin, &LATIN)
-}
-
-/// The same for Chinese.
-pub fn chinese_in_use(fonts: &FontSettings) -> String {
-    in_use(&fonts.chinese, &CHINESE)
-}
-
-fn in_use(chosen: &str, defaults: &[&str]) -> String {
-    std::iter::once(chosen).chain(defaults.iter().copied()).find_map(font_family).unwrap_or_else(|| chosen.to_string())
+/// The font a script is written in: the one chosen, or what stands in for it.
+pub fn font_in_use(script: Script, fonts: &FontSettings) -> String {
+    let chosen = script.font(fonts);
+    std::iter::once(chosen).chain(defaults(script).iter().copied()).find_map(font_family).unwrap_or_else(|| chosen.to_string())
 }
 
 /// The faces of a font that has `c`, when no font chosen has it.
@@ -175,7 +179,7 @@ mod tests {
     fn the_fonts_of_windows_are_found() {
         assert_eq!(font_family("segoe ui").as_deref(), Some("Segoe UI"));
         assert_eq!(font_family("No Such Font"), None);
-        let set = font_set(&FontSettings::default());
+        let set = font_set(&FontSettings::default(), Lang::En);
         assert!(set.latin.iter().all(Option::is_some));
         assert!(fallback_faces('→').is_some());
     }

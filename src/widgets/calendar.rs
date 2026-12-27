@@ -67,7 +67,7 @@ fn today(c: &mut Canvas, t: &Strings, d: &Data, r: Rect) {
     c.text_max(&words, r.x, r.y + 126.0, s(size).semibold(), r.w);
     // The nearest festival or solar term, and how far off it is.
     let term = lunar::next_term(day).map(|(k, at)| ((t.solar_term)(k), at));
-    let festival = lunar::coming_festivals(day, 1).into_iter().next().map(|(f, at)| ((t.festival)(f), at));
+    let festival = lunar::coming_festivals(day, 1).into_iter().next().filter(|_| t.calendar_festivals).map(|(f, at)| ((t.festival)(f), at));
     if let Some((name, at)) = [term, festival].into_iter().flatten().min_by_key(|(_, at)| *at) {
         let line = format!("{name} · {}", (t.days_away)(at - day));
         let size = fit(c, &line, &[14.0, 13.0, 12.0], Weight::Medium, r.w);
@@ -93,7 +93,7 @@ fn full(c: &mut Canvas, t: &Strings, d: &Data, year: i32, month: u32, r: Rect) {
 /// festival kept on the same day every year.
 fn special(c: &Canvas, t: &Strings, day: i64) -> Option<(String, Rgba)> {
     let th = c.theme();
-    if let Some(f) = lunar::festival_on(day) {
+    if let Some(f) = lunar::festival_on(day).filter(|_| t.calendar_festivals) {
         return Some(((t.festival)(f).to_string(), th.accent));
     }
     if let Some(k) = lunar::term_on(day) {
@@ -191,6 +191,18 @@ mod tests {
         // Major Snow and the Winter Solstice; in Chinese, Christmas too.
         assert_eq!(marked(crate::i18n::Lang::En.strings()), [7, 22]);
         assert_eq!(marked(crate::i18n::Lang::ZhHans.strings()), [7, 22, 25]);
+    }
+
+    #[test]
+    fn japanese_and_korean_calendars_mark_their_own_holidays() {
+        let c = Canvas::new(10, 10).unwrap();
+        let on = |lang: crate::i18n::Lang, y, m, d| special(&c, lang.strings(), days_from_civil(y, m, d)).map(|(w, _)| w);
+        use crate::i18n::Lang::{En, Ja, Ko};
+        assert_eq!((on(Ja, 2027, 5, 5).as_deref(), on(Ko, 2027, 10, 9).as_deref()), (Some("こどもの日"), Some("한글날")));
+        // China's New Year: Korea's is the day after in 2027.
+        assert_eq!((on(En, 2027, 2, 6).as_deref(), on(Ja, 2027, 2, 6), on(Ko, 2027, 2, 6)), (Some("Spring Festival"), None, None));
+        // Solar terms stay, and Qingming is one of them.
+        assert_eq!((on(Ja, 2027, 4, 5).as_deref(), on(Ko, 2026, 12, 22).as_deref()), (Some("清明"), Some("동지")));
     }
 
     #[test]

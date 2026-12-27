@@ -2,8 +2,11 @@
 //! the panel, the menu, the settings window and the settings file speak the
 //! user's language.
 //!
-//! To add a language: add a variant to `Lang`, a `Strings` table, and a match
-//! arm in `Lang::strings` and `Lang::from_tag`.
+//! To add a language: add a variant to `Lang` and `config::Language`, a
+//! `Strings` table, and a match arm in `Lang::strings` and `Lang::from_tag`.
+
+mod ja;
+mod ko;
 
 use crate::claude::Source;
 use crate::config::TemperatureUnit;
@@ -19,16 +22,20 @@ pub enum Lang {
     En,
     ZhHans,
     ZhHant,
+    Ja,
+    Ko,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 3] = [Lang::En, Lang::ZhHans, Lang::ZhHant];
+    pub const ALL: [Lang; 5] = [Lang::En, Lang::ZhHans, Lang::ZhHant, Lang::Ja, Lang::Ko];
 
     pub fn strings(self) -> &'static Strings {
         match self {
             Lang::En => &EN,
             Lang::ZhHans => &ZH_HANS,
             Lang::ZhHant => &ZH_HANT,
+            Lang::Ja => &ja::JA,
+            Lang::Ko => &ko::KO,
         }
     }
 
@@ -39,6 +46,8 @@ impl Lang {
         let mut parts = t.split(['.', '@']).next().unwrap_or_default().split('-');
         match parts.next()? {
             "en" => Some(Lang::En),
+            "ja" => Some(Lang::Ja),
+            "ko" => Some(Lang::Ko),
             language @ ("zh" | "yue") => {
                 let rest: Vec<&str> = parts.collect();
                 let traditional = if rest.contains(&"hant") {
@@ -71,6 +80,8 @@ impl Lang {
             Lang::En => "English",
             Lang::ZhHans => "简体中文",
             Lang::ZhHant => "繁體中文",
+            Lang::Ja => "日本語",
+            Lang::Ko => "한국어",
         }
     }
 }
@@ -155,6 +166,9 @@ pub struct Strings {
     pub month_name: fn(u32) -> String,
     /// Whether a calendar writes each day's lunar date, festival or solar term under it.
     pub calendar_lunar: bool,
+    /// Whether a calendar marks the Chinese festivals. Not in Japanese and
+    /// Korean: Korea's own New Year and Chuseok may fall a day after China's.
+    pub calendar_festivals: bool,
     /// A festival kept on the same day every year, such as New Year's Day, for a calendar to name.
     pub holiday: fn(u32, u32) -> Option<&'static str>,
 
@@ -334,6 +348,8 @@ pub struct Strings {
     pub tokens_counting: &'static str,
     /// A number of tokens, short: the number and its unit, such as ("152", "万") or ("1.52", "M").
     pub token_count: fn(u64) -> (String, &'static str),
+    /// What parts such a number from a unit that is not a letter, in a line of text: "152 万", "152万".
+    pub unit_gap: &'static str,
     /// A weekday in one letter or character, 0 = Sunday.
     pub weekday_letter: fn(u32) -> &'static str,
 
@@ -381,8 +397,9 @@ pub struct Strings {
     pub window_resize_tip: fn(&[u32]) -> String,
     pub appearance: &'static str,
     pub language: &'static str,
-    /// The two fonts, the choice of one not listed, and a dialog for it.
-    pub font_chinese_title: &'static str,
+    /// The two fonts, for the language's own script (in English, for Chinese)
+    /// and for letters; the choice of one not listed, and a dialog for it.
+    pub font_own_title: &'static str,
     pub font_latin_title: &'static str,
     pub font_other: &'static str,
     pub font_message: &'static str,
@@ -521,13 +538,23 @@ pub struct Strings {
 
 }
 
+impl Strings {
+    /// A number of tokens in a line of text: "1.52M", "152 万".
+    pub fn tokens(&self, n: u64) -> String {
+        let (n, unit) = (self.token_count)(n);
+        if unit.is_ascii() { format!("{n}{unit}") } else { format!("{n}{}{unit}", self.unit_gap) }
+    }
+}
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_FULL: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS_EN: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-/// A name the tables write in Simplified Chinese, as Traditional Chinese writes it: 东京 as 東京.
-pub fn traditional(zh: &'static str) -> &'static str {
-    TRADITIONAL_NAMES.binary_search_by_key(&zh, |&(s, _)| s).map_or(zh, |i| TRADITIONAL_NAMES[i].1)
+
+/// The name another language has for one the tables write in Simplified
+/// Chinese, by `names`, that language's list, sorted.
+fn name_in(names: &[(&'static str, &'static str)], zh: &str) -> Option<&'static str> {
+    names.binary_search_by_key(&zh, |&(s, _)| s).ok().map(|i| names[i].1)
 }
 
 /// The names the tables of cities, stars, constellations and fonts write in
@@ -726,6 +753,7 @@ pub static EN: Strings = Strings {
     month_year: |y, m| format!("{} {y}", MONTHS_FULL[(m as usize + 11) % 12]),
     month_name: |m| MONTHS_FULL[(m as usize + 11) % 12].to_string(),
     calendar_lunar: false,
+    calendar_festivals: true,
     holiday: |_, _| None,
     named: |en, _| en,
     planet: |p| match p {
@@ -933,6 +961,7 @@ pub static EN: Strings = Strings {
     tokens_api: "at API prices",
     tokens_counting: "Counting…",
     token_count: |n| short_count(n, &[(1.0, ""), (1e3, "K"), (1e6, "M"), (1e9, "B")]),
+    unit_gap: " ",
     weekday_letter: |d| ["S", "M", "T", "W", "T", "F", "S"][d as usize % 7],
 
     calibration_up: "↑ Top",
@@ -973,7 +1002,7 @@ pub static EN: Strings = Strings {
     window_resize_tip: |sizes| format!("Drag or click to resize: {}", percents(sizes)),
     appearance: "Appearance",
     language: "Language",
-    font_chinese_title: "Font for Chinese",
+    font_own_title: "Font for Chinese",
     font_latin_title: "Font for letters & digits",
     font_other: "Other…",
     font_message: if cfg!(windows) { "A font's family name in English, as Settings shows it under Personalization > Fonts, such as Georgia or KaiTi." } else if cfg!(target_os = "linux") { "A font's family name, as the Fonts app or fc-list shows it, such as Noto Sans CJK SC or Ubuntu Sans." } else { "A font's family name as Font Book shows it, such as Songti SC or Avenir Next." },
@@ -1241,6 +1270,7 @@ pub static ZH_HANS: Strings = Strings {
     month_year: |y, m| format!("{y} 年 {m} 月"),
     month_name: |m| format!("{m} 月"),
     calendar_lunar: true,
+    calendar_festivals: true,
     holiday: |m, d| match (m, d) {
         (1, 1) => Some("元旦"),
         (2, 14) => Some("情人节"),
@@ -1451,6 +1481,7 @@ pub static ZH_HANS: Strings = Strings {
     tokens_api: "按 API 价",
     tokens_counting: "正在统计…",
     token_count: |n| short_count(n, &[(1.0, ""), (1e4, "万"), (1e8, "亿")]),
+    unit_gap: " ",
     weekday_letter: |d| ["日", "一", "二", "三", "四", "五", "六"][d as usize % 7],
 
     calibration_up: "↑ 上",
@@ -1491,7 +1522,7 @@ pub static ZH_HANS: Strings = Strings {
     window_resize_tip: |sizes| format!("拖动或点按调整大小：{}", percents(sizes)),
     appearance: "外观",
     language: "语言",
-    font_chinese_title: "中文字体",
+    font_own_title: "中文字体",
     font_latin_title: "字母和数字的字体",
     font_other: "其他…",
     font_message: if cfg!(windows) { "“设置 > 个性化 > 字体”里显示的字体的英文名称，例如 Georgia、KaiTi。" } else if cfg!(target_os = "linux") { "字体应用或 fc-list 里显示的字体名称（字体族），例如 Noto Sans CJK SC、Ubuntu Sans。" } else { "字体册里显示的字体名称（字体族），例如 Songti SC、Avenir Next。" },
@@ -1756,6 +1787,7 @@ pub static ZH_HANT: Strings = Strings {
     month_year: |y, m| format!("{y} 年 {m} 月"),
     month_name: |m| format!("{m} 月"),
     calendar_lunar: true,
+    calendar_festivals: true,
     holiday: |m, d| match (m, d) {
         (1, 1) => Some("元旦"),
         (2, 14) => Some("情人節"),
@@ -1764,7 +1796,7 @@ pub static ZH_HANT: Strings = Strings {
         (12, 25) => Some("聖誕節"),
         _ => None,
     },
-    named: |_, zh| traditional(zh),
+    named: |_, zh| name_in(&TRADITIONAL_NAMES, zh).unwrap_or(zh),
     planet: |p| match p {
         Planet::Mercury => "水星",
         Planet::Venus => "金星",
@@ -1963,6 +1995,7 @@ pub static ZH_HANT: Strings = Strings {
     tokens_api: "按 API 價",
     tokens_counting: "正在統計…",
     token_count: |n| short_count(n, &[(1.0, ""), (1e4, "萬"), (1e8, "億")]),
+    unit_gap: " ",
     weekday_letter: |d| ["日", "一", "二", "三", "四", "五", "六"][d as usize % 7],
 
     calibration_up: "↑ 上",
@@ -2003,7 +2036,7 @@ pub static ZH_HANT: Strings = Strings {
     window_resize_tip: |sizes| format!("拖移或按一下以調整大小：{}", percents(sizes)),
     appearance: "外觀",
     language: "語言",
-    font_chinese_title: "中文字型",
+    font_own_title: "中文字型",
     font_latin_title: "字母和數字的字型",
     font_other: "其他…",
     font_message: if cfg!(windows) { "「設定 > 個人化 > 字型」裡顯示的字型的英文名稱，例如 Georgia、Microsoft JhengHei。" } else if cfg!(target_os = "linux") { "字型應用程式或 fc-list 裡顯示的字型名稱（字體系列），例如 Noto Sans CJK TC、Ubuntu Sans。" } else { "字體簿裡顯示的字型名稱（字體系列），例如 Songti TC、Avenir Next。" },
@@ -2170,14 +2203,16 @@ mod tests {
         assert_eq!(Lang::from_preferences(&["fr-FR", "zh-Hans-CN", "en"]), Lang::ZhHans);
         assert_eq!(Lang::from_preferences(&["en-US", "zh-Hans"]), Lang::En);
         assert_eq!(Lang::from_preferences(&["zh_CN.UTF-8"]), Lang::ZhHans);
-        assert_eq!(Lang::from_preferences(&["ja", "zh-Hant-TW"]), Lang::ZhHant);
+        assert_eq!(Lang::from_preferences(&["th", "zh-Hant-TW"]), Lang::ZhHant);
+        assert_eq!(Lang::from_preferences(&["ja-JP", "zh-Hans"]), Lang::Ja);
+        assert_eq!(Lang::from_preferences(&["ko_KR.UTF-8"]), Lang::Ko);
         for tag in ["zh-TW", "zh-HK", "zh-Hant-CN", "zh_TW.UTF-8", "yue-Hant-HK"] {
             assert_eq!(Lang::from_tag(tag), Some(Lang::ZhHant), "{tag}");
         }
         for tag in ["zh", "zh-CN", "zh-Hans-HK", "zh-SG"] {
             assert_eq!(Lang::from_tag(tag), Some(Lang::ZhHans), "{tag}");
         }
-        assert_eq!(Lang::from_tag("ja-JP"), None);
+        assert_eq!(Lang::from_tag("fr-FR"), None);
     }
 
     #[test]
@@ -2212,14 +2247,72 @@ mod tests {
         }
     }
 
+    /// The names of the cities, stars and constellations in the tables, in Simplified Chinese.
+    fn places_and_stars() -> impl Iterator<Item = &'static str> {
+        let stars = crate::sky::NAMED.iter().map(|n| n.2).chain(crate::sky::CONSTELLATIONS.iter().map(|c| c.1));
+        crate::zones::CITIES.iter().map(|c| c.1).chain(stars)
+    }
+
+    #[test]
+    fn every_name_is_listed_in_japanese_and_korean() {
+        for (names, script) in [(&ja::NAMES[..], '\u{3040}'..='\u{9FFF}'), (&ko::NAMES[..], '가'..='힣')] {
+            assert!(names.windows(2).all(|w| w[0].0 < w[1].0), "sorted");
+            for zh in places_and_stars() {
+                let name = name_in(names, zh).unwrap_or_else(|| panic!("{zh} is missing"));
+                assert!(name.chars().all(|c| c == ' ' || script.contains(&c)), "{name}");
+            }
+            // None that no table has.
+            assert!(names.iter().all(|(zh, _)| places_and_stars().any(|n| n == *zh)));
+        }
+        let (ja, ko) = (ja::JA.named, ko::KO.named);
+        assert_eq!((ja("Tokyo", "东京"), ko("Tokyo", "东京")), ("東京", "도쿄"));
+        // A city and a constellation of the same English name.
+        assert_eq!((ja("Phoenix", "凤凰城"), ja("Phoenix", "凤凰座")), ("フェニックス", "ほうおう座"));
+        assert_eq!((ko("Phoenix", "凤凰城"), ko("Phoenix", "凤凰座")), ("피닉스", "불사조자리"));
+        // Not in the lists: as in English.
+        assert_eq!((ja("Lima", "利马"), ko("Lima", "利马")), ("Lima", "Lima"));
+    }
+
+    #[test]
+    fn japanese_and_korean_read_naturally() {
+        let (ja, ko) = (&ja::JA, &ko::KO);
+        let t = LocalTime { unix: 0, year: 2026, month: 12, day: 17, hour: 9, minute: 5, second: 0, weekday: 4, offset: 0 };
+        assert_eq!(((ja.date)(&t), (ko.date)(&t)), ("12月17日".into(), "12월 17일".into()));
+        assert_eq!(((ja.date_and_weekday)(&t), (ko.date_and_weekday)(&t)), ("12月17日 木曜日".into(), "12월 17일 목요일".into()));
+        assert_eq!(((ja.full_date)(2027, 1, 1, 5), (ko.full_date)(2027, 1, 1, 5)), ("2027年1月1日(金)".into(), "2027년 1월 1일 (금)".into()));
+        assert_eq!(((ja.uptime)(93_600.0), (ko.uptime)(93_600.0)), ("稼働 1日2時間".into(), "가동 1일 2시간".into()));
+        assert_eq!(((ja.time_difference)(-1, -60), (ko.time_difference)(1, 345)), ("昨日 −1時間".into(), "내일 +5:45".into()));
+        assert_eq!((ja.tokens(1_517_513), ko.tokens(299_859_673)), ("152万".into(), "3.00억".into()));
+        assert_eq!((ZH_HANS.tokens(1_517_513), EN.tokens(1_517_513), EN.tokens(999)), ("152 万".into(), "1.52M".into(), "999".into()));
+        let date = |month, leap, day| crate::lunar::LunarDate { year: 2026, month, leap, day };
+        assert_eq!(((ja.lunar_date)(&date(2, true, 21)), (ko.lunar_date)(&date(2, true, 21))), ("閏二月二十一日".into(), "윤2월 21일".into()));
+        assert_eq!(((ja.lunar_date)(&date(1, false, 1)), (ja.lunar_day)(30)), ("正月一日".into(), "三十日".into()));
+        assert_eq!(((ja.lunar_year)(2026), (ko.lunar_year)(2026)), ("丙午年".into(), "병오년 말띠".into()));
+        assert_eq!(((ja.days_away)(5), (ko.days_away)(5)), ("5日後".into(), "5일 후".into()));
+        assert_eq!(((ja.more_models)("Qwen", 3), (ko.more_models)("Qwen", 3)), ("Qwen ほか2個".into(), "Qwen 외 2개".into()));
+        assert_eq!(((ja.media_seconds)(300), (ko.media_seconds)(30)), ("5分".into(), "30초".into()));
+        assert_eq!((Lang::Ja.native_name(), Lang::Ko.native_name()), ("日本語", "한국어"));
+    }
+
+    /// Characters of one language left in another's table, as by a slip in translating.
+    #[test]
+    fn japanese_and_korean_tables_are_in_their_own_script() {
+        let (ja, ko) = (include_str!("i18n/ja.rs"), include_str!("i18n/ko.rs"));
+        // The table of names has the Chinese ones beside.
+        let table = |source: &'static str| source.split_once("const NAMES").map_or(source, |(before, _)| before);
+        assert!(!table(ja).chars().any(|c| ('가'..='힣').contains(&c)));
+        assert!(!table(ko).chars().any(|c| ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)));
+        // Characters only Simplified Chinese has, which a slip would leave in Japanese.
+        let chinese = "这们时间发设边应络显视频图单标题读选电过还开关连错误载输软动组显链";
+        assert_eq!(table(ja).chars().find(|c| chinese.contains(*c)), None);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn every_name_traditional_chinese_writes_otherwise_is_listed() {
         assert!(TRADITIONAL_NAMES.windows(2).all(|w| w[0].0 < w[1].0), "sorted");
-        let cities = crate::zones::CITIES.iter().map(|c| c.1);
-        let stars = crate::sky::NAMED.iter().map(|n| n.2).chain(crate::sky::CONSTELLATIONS.iter().map(|c| c.1));
         let fonts = crate::settings_window::CHINESE_FONTS.iter().map(|f| f.1);
-        for name in cities.chain(stars).chain(fonts) {
+        for name in places_and_stars().chain(fonts) {
             let listed = TRADITIONAL_NAMES.binary_search_by_key(&name, |&(s, _)| s).is_ok();
             assert!(listed || crate::platform::chinese_as(name, true).as_deref() == Some(name), "{name}");
         }

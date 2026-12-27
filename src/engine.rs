@@ -1308,7 +1308,7 @@ impl Worker {
     /// edited with the editor's marks over it, or the calibration picture.
     fn paint(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.set_theme(Theme::get(self.mode()));
-        canvas.set_fonts(&self.store.current.font);
+        canvas.set_fonts(&self.store.current.font, self.lang);
         let strings = self.lang.strings();
         if calibrating {
             screens::calibration(canvas, strings);

@@ -1,35 +1,47 @@
 //! Installed fonts, as fontconfig's `fc-list` and `fc-match` tell of them.
 
 use crate::config::FontSettings;
+use crate::i18n::Lang;
 use crate::platform::{FaceSource, Faces, FontSet};
+use crate::settings_window::Script;
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// What stands in for fonts not installed, the first there is: for letters and digits, and for Chinese.
+/// What stands in for fonts not installed, the first there is: for letters and digits, and for each language.
 const LATIN: [&str; 5] = ["Ubuntu Sans", "Noto Sans", "Cantarell", "DejaVu Sans", "Liberation Sans"];
 const CHINESE: [&str; 5] = ["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "Droid Sans Fallback"];
+const JAPANESE: [&str; 6] = ["Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "IPAexGothic", "TakaoPGothic", "VL Gothic"];
+const KOREAN: [&str; 6] = ["Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans KR", "NanumGothic", "UnDotum", "Baekmuk Dotum"];
 
 /// Medium, semibold and bold, as fontconfig counts weights and as a variable font's axis does.
 const WEIGHTS: [(f32, f32); 3] = [(100.0, 500.0), (180.0, 600.0), (200.0, 700.0)];
 
 const FORMAT: &str = "%{file}\t%{index}\t%{weight}\t%{slant}\t%{width}\t%{variable}\n";
 
-/// The fonts `fonts` names, each as the default where it is missing.
-pub fn font_set(fonts: &FontSettings) -> FontSet {
-    static FOUND: Mutex<Option<HashMap<FontSettings, FontSet>>> = Mutex::new(None);
-    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(fonts).cloned()) {
+fn defaults(script: Script) -> &'static [&'static str] {
+    match script {
+        Script::Latin => &LATIN,
+        Script::Chinese => &CHINESE,
+        Script::Japanese => &JAPANESE,
+        Script::Korean => &KOREAN,
+    }
+}
+
+/// The fonts `fonts` names, each as the default where it is missing, in the order `lang` looks through them.
+pub fn font_set(fonts: &FontSettings, lang: Lang) -> FontSet {
+    type Found = HashMap<(FontSettings, Lang), FontSet>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let key = (fonts.clone(), lang);
+    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(&key).cloned()) {
         return set;
     }
-    let first = |chosen: &str, defaults: &[&str]| std::iter::once(chosen).chain(defaults.iter().copied()).find_map(family_faces);
-    let chinese = first(&fonts.chinese, &CHINESE);
-    let set = FontSet {
-        latin: first(&fonts.latin, &LATIN).or_else(|| chinese.clone()).unwrap_or_default(),
-        languages: chinese.into_iter().collect(),
-    };
+    let first = |script: Script| std::iter::once(script.font(fonts)).chain(defaults(script).iter().copied()).find_map(family_faces);
+    let languages: Vec<Faces> = Script::languages(lang).into_iter().filter_map(first).collect();
+    let set = FontSet { latin: first(Script::Latin).or_else(|| languages.first().cloned()).unwrap_or_default(), languages };
     if let Ok(mut found) = FOUND.lock() {
-        found.get_or_insert_with(HashMap::new).insert(fonts.clone(), set.clone());
+        found.get_or_insert_with(HashMap::new).insert(key, set.clone());
     }
     set
 }
@@ -40,18 +52,10 @@ pub fn fallback_faces(c: char) -> Option<Faces> {
     family_faces(family.trim())
 }
 
-/// The font letters and digits are written in, where the one chosen is missing, too.
-pub fn latin_in_use(fonts: &FontSettings) -> String {
-    in_use(&fonts.latin, &LATIN)
-}
-
-/// The same for Chinese.
-pub fn chinese_in_use(fonts: &FontSettings) -> String {
-    in_use(&fonts.chinese, &CHINESE)
-}
-
-fn in_use(chosen: &str, defaults: &[&str]) -> String {
-    std::iter::once(chosen).chain(defaults.iter().copied()).find_map(font_family).unwrap_or_else(|| chosen.to_string())
+/// The font a script is written in: the one chosen, or what stands in for it.
+pub fn font_in_use(script: Script, fonts: &FontSettings) -> String {
+    let chosen = script.font(fonts);
+    std::iter::once(chosen).chain(defaults(script).iter().copied()).find_map(font_family).unwrap_or_else(|| chosen.to_string())
 }
 
 /// The family name of an installed font, as the system writes it.

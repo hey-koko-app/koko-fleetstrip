@@ -3,7 +3,7 @@
 //! It is made when first opened, follows the settings while it is open, and is
 //! made again in another language.
 
-use super::fonts::{chinese_in_use, latin_in_use};
+use super::fonts::font_in_use;
 use super::gtk::{self, Object};
 use crate::config::{Appearance, BRIGHTNESS_MIN, Language, Orientation, ReplySettings, WindowKind, WindowSettings};
 use crate::engine::Status;
@@ -316,8 +316,9 @@ struct Contents {
     about: Object,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
-    chinese: Choice<Option<String>>,
     latin: Choice<Option<String>>,
+    /// The font for the language's own script.
+    own: Choice<Option<String>>,
     login: Object,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
@@ -369,8 +370,9 @@ impl Contents {
         let language = f.choice(t.language, languages, Change::Language);
         let appearances = [(Appearance::Auto, t.match_system), (Appearance::Light, t.light), (Appearance::Dark, t.dark)];
         let appearance = f.choice(t.appearance, appearances.map(|(a, title)| (a, item(title))).to_vec(), Change::Appearance);
-        let latin = f.choice(t.font_latin_title, font_items(t, Script::Latin, &latin_in_use(&s.font)), |family| Change::Font(Script::Latin, family));
-        let chinese = f.choice(t.font_chinese_title, font_items(t, Script::Chinese, &chinese_in_use(&s.font)), |family| Change::Font(Script::Chinese, family));
+        let latin = f.choice(t.font_latin_title, font_items(t, Script::Latin, &font_in_use(Script::Latin, &s.font)), |family| Change::Font(Script::Latin, family));
+        let script = Script::of(s.lang);
+        let own = f.choice(t.font_own_title, font_items(t, script, &font_in_use(script, &s.font)), move |family| Change::Font(script, family));
         let login = f.toggle(t.start_at_login, Change::StartAtLogin);
         f.button(t.edit_settings, Change::OpenFile);
         f.note(t.edit_settings_note);
@@ -449,8 +451,8 @@ impl Contents {
             about,
             language,
             appearance,
-            chinese,
             latin,
+            own,
             login,
             panels,
             panels_made: RefCell::new(s.panels.clone()),
@@ -474,7 +476,8 @@ impl Contents {
         say(self.about, &panel_text(s).join("\n"));
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
-        for (script, choice, used) in [(Script::Chinese, &self.chinese, chinese_in_use(&s.font)), (Script::Latin, &self.latin, latin_in_use(&s.font))] {
+        for (script, choice) in [(Script::Latin, &self.latin), (Script::of(self.lang), &self.own)] {
+            let used = font_in_use(script, &s.font);
             if !choice.select(&Some(used.clone())) {
                 choice.fill(font_items(t, script, &used));
                 choice.select(&Some(used));

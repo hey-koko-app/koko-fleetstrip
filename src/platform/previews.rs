@@ -240,7 +240,7 @@ impl Previews {
         }
         let c = canvas.as_mut()?;
         c.set_theme(th);
-        c.set_fonts(&shown.look.font);
+        c.set_fonts(&shown.look.font, shown.lang);
         let (w, h) = self.view();
         let all = Rect::new(0.0, 0.0, pixels.0 as f32, pixels.1 as f32);
         c.fill_rect(all, th.background_bottom);

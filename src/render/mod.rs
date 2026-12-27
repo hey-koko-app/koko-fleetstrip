@@ -3,6 +3,7 @@
 pub mod text;
 
 use crate::config::FontSettings;
+use crate::i18n::Lang;
 use crate::layout::Fit;
 use crate::theme::{DARK, Rgba, Theme};
 use crate::metrics::History;
@@ -268,7 +269,7 @@ impl Canvas {
         let pixmap = Pixmap::new(w, h).ok_or("invalid canvas size")?;
         Ok(Self {
             pixmap,
-            fonts: Fonts::load(&FontSettings::default())?,
+            fonts: Fonts::load(&FontSettings::default(), Lang::En)?,
             theme: &DARK,
             scale,
             width: width as f32,
@@ -440,12 +441,13 @@ impl Canvas {
 
     // MARK: Text
 
-    /// Writes in the fonts `fonts` names from now on; kept as they are if none of them loads.
-    pub fn set_fonts(&mut self, fonts: &FontSettings) {
-        if self.fonts.chosen == *fonts {
+    /// Writes in the fonts `fonts` names from now on, that of `lang` before the
+    /// other languages'; kept as they are if none of them loads.
+    pub fn set_fonts(&mut self, fonts: &FontSettings, lang: Lang) {
+        if (&self.fonts.chosen.0, self.fonts.chosen.1) == (fonts, lang) {
             return;
         }
-        match Fonts::load(fonts) {
+        match Fonts::load(fonts, lang) {
             Ok(f) => self.fonts = f,
             Err(e) => eprintln!("FleetStrip: fonts {fonts:?}: {e}"),
         }
@@ -963,7 +965,8 @@ mod tests {
     fn fonts_not_installed_fall_back_to_the_defaults() {
         let mut c = Canvas::new(120, 120).unwrap();
         let width = c.text_width("12 月 Sky 星空", 20.0, Weight::Medium);
-        c.set_fonts(&FontSettings { chinese: "No Such Font".into(), latin: "Nor This One".into() });
+        let missing = |name: &str| name.to_string();
+        c.set_fonts(&FontSettings { latin: missing("No Such Font"), chinese: missing("Nor This One"), japanese: missing("Nor This"), korean: missing("Nor That") }, Lang::En);
         assert_eq!(c.text_width("12 月 Sky 星空", 20.0, Weight::Medium), width);
         assert!(width > 0.0);
     }

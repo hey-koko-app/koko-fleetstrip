@@ -1,7 +1,7 @@
 //! The time in other places. A place is named as a person would: a city, or
 //! a time zone's own name such as Asia/Tokyo. Its time zone is found without
 //! the network where it can be: a zone by its name, a well-known city in
-//! English or Chinese (Beijing, 北京), or a city a zone is named after
+//! one of the languages (Beijing, 北京, 베이징), or a city a zone is named after
 //! (Tokyo, New York); else Open-Meteo's geocoding is asked, once. The time
 //! there is worked out each second from the zone's rules, which the system keeps.
 
@@ -111,7 +111,8 @@ impl Client {
 }
 
 /// Well-known cities, in English and in Chinese, with their time zones: those
-/// no zone is named after, and those that are, for their Chinese names.
+/// no zone is named after, and those that are, for their names in the other
+/// languages, which `Strings::named` tells.
 pub(crate) const CITIES: &[(&str, &str, &str)] = &[
     ("Beijing", "北京", "Asia/Shanghai"),
     ("Shanghai", "上海", "Asia/Shanghai"),
@@ -185,9 +186,9 @@ fn translate(city: &str, lang: Lang) -> String {
     }
 }
 
-/// The well-known city called `name`, in English or in Chinese, Simplified or Traditional.
-fn well_known(name: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
-    CITIES.iter().find(|(en, zh, _)| same(en, name) || *zh == name || crate::i18n::traditional(zh) == name)
+/// The well-known city called `name` in any of the languages.
+pub(crate) fn well_known(name: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    CITIES.iter().find(|(en, zh, _)| same(en, name) || Lang::ALL.iter().any(|l| (l.strings().named)(en, zh) == name))
 }
 
 /// Whether two names of a place are the same, whatever their case and
@@ -243,6 +244,11 @@ mod tests {
         assert_eq!(offline("東京", Lang::ZhHans), Some(("东京".into(), "Asia/Tokyo".into())));
         assert_eq!(translate("台北", Lang::ZhHant), "台北");
         assert_eq!(translate("Chicago", Lang::ZhHant), "芝加哥");
+        // In Japanese and Korean, from any language.
+        assert_eq!(offline("東京", Lang::Ja), Some(("東京".into(), "Asia/Tokyo".into())));
+        assert_eq!(offline("シカゴ", Lang::Ko), Some(("시카고".into(), "America/Chicago".into())));
+        assert_eq!(offline("서울", Lang::En), Some(("Seoul".into(), "Asia/Seoul".into())));
+        assert_eq!((translate("Tokyo", Lang::Ko), translate("旧金山", Lang::Ja)), ("도쿄".into(), "サンフランシスコ".into()));
     }
 
     #[test]

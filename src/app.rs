@@ -1175,10 +1175,8 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
         Change::Font(script, family) => {
             let t = s.lang.strings();
             let mut font = s.font.clone();
-            let (title, one) = match script {
-                Script::Chinese => (t.font_chinese_title, &mut font.chinese),
-                Script::Latin => (t.font_latin_title, &mut font.latin),
-            };
+            let title = if script == Script::Latin { t.font_latin_title } else { t.font_own_title };
+            let one = script.font_mut(&mut font);
             match family.or_else(|| ask_font(t, title, one)) {
                 Some(family) => {
                     *one = family;

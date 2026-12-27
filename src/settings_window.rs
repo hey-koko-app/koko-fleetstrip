@@ -2,7 +2,8 @@
 //! window itself is in `platform`; what it does not offer, such as the list of
 //! machines, is in the settings file, which it opens.
 
-use crate::config::{Appearance, Language, Orientation, ReplySettings, WindowKind};
+use crate::config::{Appearance, FontSettings, Language, Orientation, ReplySettings, WindowKind};
+use crate::i18n::{Lang, Strings};
 
 /// What the user changed or asked for in the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,9 +45,63 @@ pub enum Change {
 /// What a font is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Script {
-    Chinese,
     /// Letters and digits.
     Latin,
+    Chinese,
+    Japanese,
+    Korean,
+}
+
+impl Script {
+    /// The script whose font is chosen, besides that for letters and digits,
+    /// while `lang` is shown: its own, and in English the Chinese one.
+    pub fn of(lang: Lang) -> Script {
+        match lang {
+            Lang::En | Lang::ZhHans | Lang::ZhHant => Script::Chinese,
+            Lang::Ja => Script::Japanese,
+            Lang::Ko => Script::Korean,
+        }
+    }
+
+    /// The scripts of the languages, in the order a character is looked for in
+    /// their fonts while `lang` is shown: its own first, so that the Chinese
+    /// characters of Japanese look Japanese.
+    pub fn languages(lang: Lang) -> [Script; 3] {
+        match Script::of(lang) {
+            Script::Japanese => [Script::Japanese, Script::Chinese, Script::Korean],
+            Script::Korean => [Script::Korean, Script::Chinese, Script::Japanese],
+            Script::Latin | Script::Chinese => [Script::Chinese, Script::Japanese, Script::Korean],
+        }
+    }
+
+    /// The font chosen for it.
+    pub fn font(self, fonts: &FontSettings) -> &str {
+        match self {
+            Script::Latin => &fonts.latin,
+            Script::Chinese => &fonts.chinese,
+            Script::Japanese => &fonts.japanese,
+            Script::Korean => &fonts.korean,
+        }
+    }
+
+    pub fn font_mut(self, fonts: &mut FontSettings) -> &mut String {
+        match self {
+            Script::Latin => &mut fonts.latin,
+            Script::Chinese => &mut fonts.chinese,
+            Script::Japanese => &mut fonts.japanese,
+            Script::Korean => &mut fonts.korean,
+        }
+    }
+
+    /// The fonts offered for it: their family names, and what to call them.
+    pub fn offered(self, t: &Strings) -> Vec<(&'static str, &'static str)> {
+        match self {
+            Script::Latin => LATIN_FONTS.map(|family| (family, family)).to_vec(),
+            Script::Chinese => CHINESE_FONTS.map(|(family, chinese)| (family, (t.named)(family, chinese))).to_vec(),
+            Script::Japanese => JAPANESE_FONTS.to_vec(),
+            Script::Korean => KOREAN_FONTS.to_vec(),
+        }
+    }
 }
 
 /// The Chinese fonts offered: their family names, and what they are called in Chinese.
@@ -77,13 +132,62 @@ pub const CHINESE_FONTS: [(&str, &str); 7] = [
     ("AR PL UMing CN", "文鼎明体"),
 ];
 
+/// The Japanese fonts offered, only while Japanese is shown: their family names, and what they are called in it.
+#[cfg(target_os = "macos")]
+const JAPANESE_FONTS: [(&str, &str); 7] = [
+    ("Hiragino Sans", "ヒラギノ角ゴシック"),
+    ("Hiragino Maru Gothic ProN", "ヒラギノ丸ゴ"),
+    ("YuGothic", "游ゴシック体"),
+    ("Tsukushi A Round Gothic", "筑紫A丸ゴシック"),
+    ("Hiragino Mincho ProN", "ヒラギノ明朝"),
+    ("YuMincho", "游明朝体"),
+    ("Klee", "クレー"),
+];
+
+#[cfg(windows)]
+const JAPANESE_FONTS: [(&str, &str); 6] =
+    [("Yu Gothic", "游ゴシック"), ("Meiryo", "メイリオ"), ("BIZ UDPGothic", "BIZ UDPゴシック"), ("MS Gothic", "ＭＳ ゴシック"), ("Yu Mincho", "游明朝"), ("MS Mincho", "ＭＳ 明朝")];
+
+#[cfg(target_os = "linux")]
+const JAPANESE_FONTS: [(&str, &str); 6] = [
+    ("Noto Sans CJK JP", "Noto Sans CJK JP"),
+    ("Noto Serif CJK JP", "Noto Serif CJK JP"),
+    ("IPAexGothic", "IPAexゴシック"),
+    ("IPAexMincho", "IPAex明朝"),
+    ("TakaoPGothic", "Takao Pゴシック"),
+    ("VL Gothic", "VL ゴシック"),
+];
+
+/// The Korean fonts offered, likewise.
+#[cfg(target_os = "macos")]
+const KOREAN_FONTS: [(&str, &str); 5] = [
+    ("Apple SD Gothic Neo", "Apple SD 산돌고딕 Neo"),
+    ("Nanum Gothic", "나눔고딕"),
+    ("Nanum Myeongjo", "나눔명조"),
+    ("AppleMyungjo", "애플명조"),
+    ("BM Jua", "배달의민족 주아"),
+];
+
+#[cfg(windows)]
+const KOREAN_FONTS: [(&str, &str); 5] = [("Malgun Gothic", "맑은 고딕"), ("Gulim", "굴림"), ("Dotum", "돋움"), ("Batang", "바탕"), ("Gungsuh", "궁서")];
+
+#[cfg(target_os = "linux")]
+const KOREAN_FONTS: [(&str, &str); 6] = [
+    ("Noto Sans CJK KR", "Noto Sans CJK KR"),
+    ("Noto Serif CJK KR", "Noto Serif CJK KR"),
+    ("NanumGothic", "나눔고딕"),
+    ("NanumBarunGothic", "나눔바른고딕"),
+    ("NanumMyeongjo", "나눔명조"),
+    ("UnDotum", "은 돋움"),
+];
+
 /// The fonts offered for letters and digits.
 #[cfg(target_os = "linux")]
-pub const LATIN_FONTS: [&str; 9] = ["Ubuntu Sans", "Ubuntu", "Cantarell", "Inter", "Noto Sans", "Noto Serif", "DejaVu Sans", "Liberation Sans", "JetBrains Mono"];
+const LATIN_FONTS: [&str; 9] = ["Ubuntu Sans", "Ubuntu", "Cantarell", "Inter", "Noto Sans", "Noto Serif", "DejaVu Sans", "Liberation Sans", "JetBrains Mono"];
 #[cfg(windows)]
-pub const LATIN_FONTS: [&str; 6] = ["Segoe UI Variable", "Segoe UI", "Bahnschrift", "Georgia", "Cascadia Mono", "Consolas"];
+const LATIN_FONTS: [&str; 6] = ["Segoe UI Variable", "Segoe UI", "Bahnschrift", "Georgia", "Cascadia Mono", "Consolas"];
 #[cfg(target_os = "macos")]
-pub const LATIN_FONTS: [&str; 5] = ["SF Pro Rounded", "New York", "Avenir Next", "Helvetica Neue", "SF Mono"];
+const LATIN_FONTS: [&str; 5] = ["SF Pro Rounded", "New York", "Avenir Next", "Helvetica Neue", "SF Mono"];
 
 /// The brightness slider's steps, in percent.
 pub const BRIGHTNESS_STEP: u32 = 5;
@@ -100,7 +204,7 @@ pub use listed::*;
 
 #[cfg(not(target_os = "macos"))]
 mod listed {
-    use super::{CHINESE_FONTS, LATIN_FONTS, Script};
+    use super::Script;
     use crate::config::RotationSettings;
     use crate::engine::{self, Status};
     use crate::i18n::Strings;
@@ -109,10 +213,7 @@ mod listed {
     /// The fonts to choose from for a script: those offered that are installed,
     /// `used` if it is another, and one to ask for others.
     pub fn font_items(t: &Strings, script: Script, used: &str) -> Vec<(Option<String>, String)> {
-        let offered: Vec<(&str, &str)> = match script {
-            Script::Chinese => CHINESE_FONTS.map(|(family, chinese)| (family, (t.named)(family, chinese))).to_vec(),
-            Script::Latin => LATIN_FONTS.map(|family| (family, family)).to_vec(),
-        };
+        let offered = script.offered(t);
         let known = offered.iter().any(|(family, _)| *family == used);
         let installed = offered.into_iter().filter(|(family, _)| platform::font_family(family).is_some());
         let mut items: Vec<_> = installed.map(|(family, title)| (Some(family.to_string()), title.to_string())).collect();

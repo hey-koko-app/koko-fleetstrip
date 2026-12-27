@@ -1,10 +1,11 @@
 //! Text: picks a font per character (the one for letters and digits first,
-//! then those of the languages written in Chinese characters, then what the
-//! system draws the rest with),
+//! then those of the languages, the one shown before the others, then what
+//! the system draws the rest with),
 //! shapes runs with rustybuzz (tabular digits), and draws glyphs from a cache of
 //! small coverage bitmaps so each one is rasterized only once.
 
 use crate::config::FontSettings;
+use crate::i18n::Lang;
 use crate::theme::Rgba;
 use crate::platform::{self, FaceSource, Faces};
 use rustybuzz::ttf_parser::{GlyphId, OutlineBuilder, Tag};
@@ -59,8 +60,8 @@ struct GlyphKey {
 }
 
 pub struct Fonts {
-    /// The fonts asked for.
-    pub chosen: FontSettings,
+    /// The fonts asked for, and the language whose own comes first.
+    pub chosen: (FontSettings, Lang),
     /// Three faces for each font, by weight: the font for letters and digits,
     /// then those for the languages, then those the system gave for
     /// characters none of these has.
@@ -107,11 +108,12 @@ const PROBE: [char; 3] = ['0', 'A', '中'];
 
 impl Fonts {
     /// Loads the faces of the fonts `chosen` names, or of the defaults where
-    /// they are missing. Fails only if no usable font exists at all.
-    pub fn load(chosen: &FontSettings) -> Result<Self, String> {
-        let set = platform::font_set(chosen);
+    /// they are missing, for text in `lang`. Fails only if no usable font
+    /// exists at all.
+    pub fn load(chosen: &FontSettings, lang: Lang) -> Result<Self, String> {
+        let set = platform::font_set(chosen, lang);
         let mut fonts = Self {
-            chosen: chosen.clone(),
+            chosen: (chosen.clone(), lang),
             faces: Vec::new(),
             units: Vec::new(),
             sources: Vec::new(),
@@ -338,17 +340,35 @@ mod tests {
 
     #[test]
     fn characters_no_font_chosen_has_come_from_the_system() {
-        let mut fonts = Fonts::load(&FontSettings::default()).unwrap();
+        let mut fonts = Fonts::load(&FontSettings::default(), Lang::En).unwrap();
         let chosen = fonts.sources.len();
-        // Korean, Thai and Arabic: none is in the fonts chosen.
-        for text in ["한국어", "ภาษาไทย", "العربية"] {
+        // Hebrew, Thai and Arabic: none is in the fonts chosen.
+        for text in ["עברית", "ภาษาไทย", "العربية"] {
             let shaped = fonts.shape(text, Weight::Bold);
             assert!(shaped.glyphs.iter().all(|g| g.glyph != 0 && g.face as usize >= 3 * chosen), "{text}");
         }
         // Each font is loaded once, and an emoji, drawn as a picture, by none.
-        fonts.shape("한글 😀", Weight::Medium);
+        fonts.shape("עברית 😀", Weight::Medium);
         assert_eq!(fonts.sources.len(), chosen + 3);
-        // Letters, digits and Chinese stay with the fonts chosen.
-        assert!(fonts.shape("Aa 12 中文", Weight::Medium).glyphs.iter().all(|g| (g.face as usize) < 3 * chosen));
+        // Letters, digits, Chinese, Japanese and Korean stay with the fonts chosen.
+        assert!(fonts.shape("Aa 12 中文 かな 한글", Weight::Medium).glyphs.iter().all(|g| g.glyph != 0 && (g.face as usize) < 3 * chosen));
+    }
+
+    #[test]
+    fn a_language_is_written_in_its_own_font() {
+        // Which font each character of `text` comes from, first that for letters and digits.
+        let from = |lang: Lang, text: &str| -> Vec<u8> {
+            let mut fonts = Fonts::load(&FontSettings::default(), lang).unwrap();
+            fonts.shape(text, Weight::Medium).glyphs.iter().map(|g| g.face / 3).collect()
+        };
+        let set = |lang: Lang| platform::font_set(&FontSettings::default(), lang).languages;
+        for lang in Lang::ALL {
+            assert_eq!(from(lang, "直"), [1], "{lang:?}");
+        }
+        assert_eq!((from(Lang::Ja, "7かな漢字"), from(Lang::Ko, "7한글")), (vec![0, 1, 1, 1, 1], vec![0, 1, 1]));
+        // The first is another font in Japanese and in Korean, and the same for all Chinese.
+        assert!(set(Lang::Ja)[0] != set(Lang::ZhHans)[0] && set(Lang::Ko)[0] != set(Lang::ZhHans)[0]);
+        assert_eq!(set(Lang::ZhHant), set(Lang::ZhHans));
+        assert_eq!(set(Lang::Ja)[0], set(Lang::ZhHans)[1]);
     }
 }

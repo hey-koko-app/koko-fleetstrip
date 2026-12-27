@@ -11,6 +11,7 @@ pub mod shortcuts;
 pub mod video;
 
 use super::{FaceSource, Faces, FontSet, LoginItem, collection_index, collection_index_where};
+use crate::settings_window::Script;
 use cf::Cf;
 use core_foundation_sys::base::CFTypeRef;
 use core_foundation_sys::string::CFStringRef;
@@ -148,36 +149,36 @@ fn family_faces(name: &str) -> Option<[Option<FaceSource>; 3]> {
     chosen.iter().any(Option::is_some).then_some(chosen)
 }
 
-/// The fonts that stand in, in turn, for a language's font when it is
-/// missing: its default first. Yuanti SC, the default for Simplified
-/// Chinese, is one of the fonts the system downloads, so it may be missing at
-/// first; PingFang stands in for it until then.
-fn language_defaults(language: &str) -> &'static [&'static str] {
-    match language {
-        "zh-Hans" => &[crate::config::FontSettings::CHINESE, "PingFang SC", "Hiragino Sans GB"],
-        _ => &[],
+/// The fonts that stand in, in turn, for a script's font when it is missing:
+/// its default first. Yuanti SC, the default for Simplified Chinese, is one of
+/// the fonts the system downloads, so it may be missing at first; PingFang
+/// stands in for it until then.
+fn font_defaults(script: Script) -> &'static [&'static str] {
+    use crate::config::FontSettings;
+    match script {
+        Script::Latin => &[FontSettings::LATIN, "Helvetica Neue"],
+        Script::Chinese => &[FontSettings::CHINESE, "PingFang SC", "Hiragino Sans GB"],
+        Script::Japanese => &[FontSettings::JAPANESE, "Hiragino Maru Gothic ProN"],
+        Script::Korean => &[FontSettings::KOREAN, "AppleGothic"],
     }
 }
 
-/// The fonts `fonts` names, each as the default where it is missing. All come
-/// with macOS, or are installed by the user: nothing is bundled.
-pub fn font_set(fonts: &crate::config::FontSettings) -> FontSet {
-    use crate::config::FontSettings;
+/// The fonts `fonts` names, each as the default where it is missing, in the
+/// order `lang` looks through them. All come with macOS, or are installed by
+/// the user: nothing is bundled.
+pub fn font_set(fonts: &crate::config::FontSettings, lang: crate::i18n::Lang) -> FontSet {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static FOUND: Mutex<Option<HashMap<FontSettings, FontSet>>> = Mutex::new(None);
-    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(fonts).cloned()) {
+    type Found = HashMap<(crate::config::FontSettings, crate::i18n::Lang), FontSet>;
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let key = (fonts.clone(), lang);
+    if let Some(set) = FOUND.lock().ok().and_then(|f| f.as_ref()?.get(&key).cloned()) {
         return set;
     }
-    let languages = fonts.languages().into_iter().filter_map(|(language, family)| {
-        std::iter::once(family).chain(language_defaults(language).iter().copied()).find_map(family_faces)
-    });
-    let set = FontSet {
-        latin: family_faces(&fonts.latin).or_else(|| family_faces(FontSettings::LATIN)).or_else(|| family_faces("Helvetica Neue")).unwrap_or_default(),
-        languages: languages.collect(),
-    };
+    let first = |script: Script| std::iter::once(script.font(fonts)).chain(font_defaults(script).iter().copied()).find_map(family_faces);
+    let set = FontSet { latin: first(Script::Latin).unwrap_or_default(), languages: Script::languages(lang).into_iter().filter_map(first).collect() };
     if let Ok(mut found) = FOUND.lock() {
-        found.get_or_insert_with(HashMap::new).insert(fonts.clone(), set.clone());
+        found.get_or_insert_with(HashMap::new).insert(key, set.clone());
     }
     set
 }

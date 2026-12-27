@@ -106,8 +106,7 @@ const SECOND_LINE: f32 = 18.0;
 
 /// A count of tokens after its label: "In 2.73B", "输入 27.3 亿".
 fn counted(t: &Strings, label: &str, v: f64) -> String {
-    let (n, unit) = (t.token_count)(v.max(0.0) as u64);
-    if unit.is_ascii() { format!("{label} {n}{unit}") } else { format!("{label} {n} {unit}") }
+    format!("{label} {}", t.tokens(v.max(0.0) as u64))
 }
 
 /// The tokens the servers read in and wrote out since they started, at (x, y):
@@ -307,10 +306,7 @@ fn server(c: &mut Canvas, t: &Strings, unit: &Unit, llm: &Llm, r: Rect) {
     c.text_max(&llm.model, r.x + 14.0, r.y + 18.0, s(16.0).semibold(), r.w - 14.0 - gw - 10.0);
     let memory = match (llm.kv_cache, llm.context) {
         (Some(kv), _) => (t.llm_kv)(&format!("{}%", pct(kv * 100.0))),
-        (None, Some(n)) if n > 0.0 => {
-            let (n, unit) = (t.token_count)(n as u64);
-            (t.llm_context)(&if unit.is_ascii() { format!("{n}{unit}") } else { format!("{n} {unit}") })
-        }
+        (None, Some(n)) if n > 0.0 => (t.llm_context)(&t.tokens(n as u64)),
         _ => String::new(),
     };
     let mw = if memory.is_empty() { 0.0 } else { c.text(&memory, r.max_x(), r.y + 38.0, s(13.0).color(th.ink3).right()) + 10.0 };

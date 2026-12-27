@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square]
-//!                             [--lang en|zh-Hans|zh-Hant] [--appearance light|dark] [--scale N]
+//!                             [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N]
 //!                             [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT]
 //! fleetstrip snapshot OUT.png widget KIND|all [--size COLSxROWS] [--lang …] [--appearance …] [--scale N]
 //! ```
@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--size COLSxROWS]";
+    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--size COLSxROWS]";
     let settings = Store::open().current;
     let (mut language, mut appearance) = (settings.language, settings.appearance);
     let mut scale = 1.0f32;
@@ -63,6 +63,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     Some("en") => Language::En,
                     Some("zh-Hans") => Language::ZhHans,
                     Some("zh-Hant") => Language::ZhHant,
+                    Some("ja") => Language::Ja,
+                    Some("ko") => Language::Ko,
                     _ => return Err(usage.into()),
                 }
             }
@@ -251,15 +253,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let codex_tokens = if demo { sample.codex_tokens.clone() } else { crate::codex_tokens::count_now() };
     let (w, h) = board.size();
+    let defaults = FontSettings::default();
     let mut canvas = match pixels {
         Some(pixels) => Canvas::sized((w, h), pixels)?,
         None => Canvas::scaled(w, h, scale)?,
     };
     canvas.set_theme(Theme::get(appearance));
     // Sample pictures in the default fonts, so that they come out the same on any Mac.
-    if !demo {
-        canvas.set_fonts(&settings.font);
-    }
+    canvas.set_fonts(if demo { &defaults } else { &settings.font }, lang);
     // The first picture or frame of each media widget, read now, for a panel in its pixels.
     let media_scale = if pixels.is_some() { canvas.scale() } else { 1.0 };
     let media: crate::media::Book = crate::layout::arrange(board, &items)
@@ -373,7 +374,6 @@ pub struct Sample {
 impl Sample {
     /// Names in it, such as of cities, are in the language `lang`.
     pub fn new(lang: Lang) -> Self {
-        let zh = lang.is_chinese();
         let now = LocalTime { unix: 0, year: 2026, month: 12, day: 17, hour: 14, minute: 32, second: 47, weekday: 4, offset: -6 * 3600 };
         let fleet = Fleet { units: demo_fleet() };
         let history = fleet.units.iter().enumerate().map(|(n, u)| (u.id.clone(), work(10 + n as u64, u.gpu.unwrap_or(0.0), None))).collect();
@@ -388,16 +388,16 @@ impl Sample {
             history,
             llm_history,
             now,
-            weather: weather::Book::from([(String::new(), Report::Ready(demo_forecast(zh)))]),
-            air: air::Book::from([(String::new(), air::Report::Ready(demo_air(&now, zh)))]),
+            weather: weather::Book::from([(String::new(), Report::Ready(demo_forecast(lang)))]),
+            air: air::Book::from([(String::new(), air::Report::Ready(demo_air(&now, lang)))]),
             quotes: demo_quotes(),
-            claude: demo_sessions(now.unix * 1000, zh),
+            claude: demo_sessions(now.unix * 1000, lang),
             usage: demo_usage(now.unix),
             tokens: demo_tokens(),
-            codex: demo_threads(now.unix * 1000, zh),
+            codex: demo_threads(now.unix * 1000, lang),
             codex_usage: demo_codex_usage(now.unix),
             codex_tokens: demo_codex_tokens(),
-            zones: demo_zones(zh),
+            zones: demo_zones(lang),
         }
     }
 
@@ -417,7 +417,7 @@ impl Sample {
         let r = board.rect([0, 0], size);
         let mut canvas = Canvas::scaled((r.max_x() + MARGIN).round() as u32, (r.max_y() + MARGIN).round() as u32, scale)?;
         canvas.set_theme(Theme::get(look.mode));
-        canvas.set_fonts(&look.font);
+        canvas.set_fonts(&look.font, self.lang);
         let media: crate::media::Book = crate::media::Want::of(&widget, r, 1.0)
             .and_then(|w| {
                 let picture = demo_picture(w.size)?;
@@ -859,9 +859,9 @@ fn demo_picture((w, h): (u32, u32)) -> Option<tiny_skia::Pixmap> {
 }
 
 /// Where the made-up time is 14:32 in Chicago: here, and the other places clocks name in the pictures.
-fn demo_zones(chinese: bool) -> crate::zones::Book {
+fn demo_zones(lang: Lang) -> crate::zones::Book {
     use crate::zones::{Place, Report};
-    let at = |en: &str, zh: &str, hours: i32| Report::Ready(Place { name: (if chinese { zh } else { en }).into(), offset: hours * 3600 });
+    let at = |en, zh, hours: i32| Report::Ready(Place { name: (lang.strings().named)(en, zh).into(), offset: hours * 3600 });
     crate::zones::Book::from([
         (String::new(), at("Chicago", "芝加哥", -6)),
         ("London".into(), at("London", "伦敦", 0)),
@@ -975,14 +975,14 @@ fn demo_generation(now: f64) -> Vec<f64> {
 }
 
 /// Chicago on a cold, partly cloudy afternoon. Sample data only.
-fn demo_forecast(chinese: bool) -> Forecast {
+fn demo_forecast(lang: Lang) -> Forecast {
     let hours = [(14, -1.0, Sky::PartlyCloudy), (15, -0.6, Sky::PartlyCloudy), (16, -1.4, Sky::Overcast), (17, -2.2, Sky::Overcast), (18, -2.9, Sky::Snow), (19, -3.3, Sky::Snow)];
     let days = [(4, 1.4, -2.0, Sky::PartlyCloudy), (5, 4.5, -3.0, Sky::Snow), (6, 6.5, 0.0, Sky::Overcast), (0, 6.7, 2.6, Sky::Rain), (1, 12.7, 6.5, Sky::Clear), (2, 12.0, 0.8, Sky::Thunder)];
     // Chicago in the middle of December: the days still shortening by a few seconds.
     let december_17 = crate::timefmt::days_from_civil(2026, 12, 17);
     let suns = [(7 * 60 + 14, 16 * 60 + 21, 32_826.0), (7 * 60 + 15, 16 * 60 + 21, 32_814.0), (7 * 60 + 15, 16 * 60 + 22, 32_806.0)];
     Forecast {
-        place: if chinese { "芝加哥" } else { "Chicago" }.into(),
+        place: (lang.strings().named)("Chicago", "芝加哥").into(),
         latitude: 41.85,
         longitude: -87.65,
         offset: -6 * 3600,
@@ -1001,7 +1001,7 @@ fn demo_forecast(chinese: bool) -> Forecast {
 
 /// Fair air in Chicago, a little worse for a few hours yesterday evening: the
 /// index each hour from a day before `now` to a day after. Sample data only.
-fn demo_air(now: &LocalTime, chinese: bool) -> Air {
+fn demo_air(now: &LocalTime, lang: Lang) -> Air {
     let hour = now.wall_seconds() / 3600 * 3600;
     let hours = (-24..=24)
         .map(|i: i64| {
@@ -1011,7 +1011,7 @@ fn demo_air(now: &LocalTime, chinese: bool) -> Air {
         })
         .collect();
     Air {
-        place: if chinese { "芝加哥" } else { "Chicago" }.into(),
+        place: (lang.strings().named)("Chicago", "芝加哥").into(),
         offset: -6 * 3600,
         aqi: 42.0,
         pm2_5: Some(9.8),
@@ -1097,12 +1097,13 @@ fn demo_codex_usage(now: i64) -> crate::claude_usage::Reading {
 }
 
 /// Codex threads in several states, `now` in Unix milliseconds. Sample data only.
-fn demo_threads(now: i64, chinese: bool) -> Vec<crate::claude::Session> {
+fn demo_threads(now: i64, lang: Lang) -> Vec<crate::claude::Session> {
     use crate::claude::{Session, Source, State};
-    let names: [&str; 4] = if chinese {
-        ["把解析器移植到 Rust", "给网站加深色模式", "写发布说明", "查一下内存泄漏"]
-    } else {
-        ["Port the parser to Rust", "Dark mode for the site", "Write the release notes", "Find the memory leak"]
+    let names: [&str; 4] = match lang {
+        Lang::En => ["Port the parser to Rust", "Dark mode for the site", "Write the release notes", "Find the memory leak"],
+        Lang::ZhHans | Lang::ZhHant => ["把解析器移植到 Rust", "给网站加深色模式", "写发布说明", "查一下内存泄漏"],
+        Lang::Ja => ["パーサーを Rust に移植", "サイトにダークモードを追加", "リリースノートを書く", "メモリリークを調べる"],
+        Lang::Ko => ["파서를 Rust로 이식", "사이트에 다크 모드 추가", "릴리스 노트 작성", "메모리 누수 찾기"],
     };
     let s = |i: usize, folder: &str, source: Source, state: State, ago: i64| Session {
         id: i.to_string(),
@@ -1122,12 +1123,13 @@ fn demo_threads(now: i64, chinese: bool) -> Vec<crate::claude::Session> {
 }
 
 /// Claude Code sessions in several states, `now` in Unix milliseconds. Sample data only.
-fn demo_sessions(now: i64, chinese: bool) -> Vec<crate::claude::Session> {
+fn demo_sessions(now: i64, lang: Lang) -> Vec<crate::claude::Session> {
     use crate::claude::{Session, Source, State};
-    let names: [&str; 5] = if chinese {
-        ["加快测试速度", "小组件系统设计", "修复 CI 矩阵", "Hey Koko 接入 computer use", "整理更新日志"]
-    } else {
-        ["Speed up the tests", "Design a widget system", "Fix the CI matrix", "Computer use in Hey Koko", "Tidy the changelog"]
+    let names: [&str; 5] = match lang {
+        Lang::En => ["Speed up the tests", "Design a widget system", "Fix the CI matrix", "Computer use in Hey Koko", "Tidy the changelog"],
+        Lang::ZhHans | Lang::ZhHant => ["加快测试速度", "小组件系统设计", "修复 CI 矩阵", "Hey Koko 接入 computer use", "整理更新日志"],
+        Lang::Ja => ["テストを高速化", "ウィジェットの仕組みを設計", "CI マトリックスを修正", "Hey Koko で computer use", "変更履歴を整理"],
+        Lang::Ko => ["테스트 속도 개선", "위젯 시스템 설계", "CI 매트릭스 수정", "Hey Koko에 computer use 연동", "변경 기록 정리"],
     };
     let s = |i: usize, folder: &str, source: Source, state: State, ago: i64| Session {
         id: i.to_string(),

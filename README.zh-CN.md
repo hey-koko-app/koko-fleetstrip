@@ -302,6 +302,11 @@ cargo run --release -- snapshot out.png demo   # 不连屏幕，把画面存成�
 
 截图模式和代码结构见 [docs/development.md](docs/development.md)（英文）。
 
+## 赞助
+
+FleetStrip 免费使用。如果它对你有用，点个 Star 能让更多人看到它，也可以通过
+[GitHub Sponsors](https://github.com/sponsors/zhengxwen) 打赏。打赏完全自愿，不影响任何功能。
+
 ## 许可证
 
 MIT 或 Apache-2.0，任选其一。

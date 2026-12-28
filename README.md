@@ -331,6 +331,12 @@ See [docs/development.md](docs/development.md) for snapshots and a map of the co
 - Signed and notarized release builds, Homebrew cask
 - More fleet sources
 
+## Support
+
+FleetStrip is free. If it is useful to you, a star helps others find it, and you
+can leave a tip through [GitHub Sponsors](https://github.com/sponsors/zhengxwen).
+Tips are voluntary: nothing in FleetStrip depends on them.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

@@ -1113,6 +1113,7 @@ fn demo_threads(now: i64, lang: Lang) -> Vec<crate::claude::Session> {
         source,
         state,
         since: now - ago * 1000,
+        stopped: false,
     };
     vec![
         s(0, "parser", Source::CodexApp, State::Replied, 90),
@@ -1139,13 +1140,15 @@ fn demo_sessions(now: i64, lang: Lang) -> Vec<crate::claude::Session> {
         source,
         state,
         since: now - ago * 1000,
+        stopped: false,
     };
     vec![
         s(0, "api-server", Source::VsCode, State::Replied, 40),
         s(2, "ci", Source::Terminal, State::Replied, 320),
         s(1, "fleetstrip", Source::VsCode, State::Working, 200),
         s(3, "hey-koko", Source::VsCode, State::Working, 65),
-        s(4, "website", Source::VsCode, State::Idle, 7200),
+        // One the user stopped.
+        Session { stopped: true, ..s(4, "website", Source::VsCode, State::Idle, 7200) },
     ]
 }
 

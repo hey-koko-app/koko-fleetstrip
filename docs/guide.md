@@ -672,14 +672,18 @@ BSD license (see the [third-party notices](third-party-notices.md));
 
 Lists the Claude Code sessions running on this Mac, in a terminal, in VS Code
 or elsewhere, as Claude Code itself records them in `~/.claude/sessions`: each
-session's name, its folder, where it runs and whether it is working. Only those
-records are read, never a conversation, and nothing leaves the Mac.
+session's name, its folder, where it runs and whether it is working. When a
+session stops working, the last entry of its conversation in
+`~/.claude/projects` is looked at for one thing only: whether Claude ended the
+turn or you stopped it. Nothing else of the conversation is read or kept, and
+nothing leaves the Mac.
 
 A session that stops working has replied: its row and the widget's border light
 up, blinking for the first ten seconds, until you write to it again or click it
 in the floating window, or for half an hour at most; for five minutes at most
 while another session in the same folder works, as when two replied there and
-you took up one. A click also brings its app to the front (for an
+you took up one. A session you stopped yourself (with Esc, say) does not light
+up: its row says **Stopped** in grey. A click also brings its app to the front (for an
 editor, the window with the session's folder). The settings window's
 **Notifications** tab adds a notification or a sound for each reply:
 
@@ -756,6 +760,7 @@ A thread whose task ends has replied, as in the Claude Code widget: its row and
 the widget's border light up, blinking for the first ten seconds, until you
 give it a new task or click it in the floating window, or for half an hour at
 most; for five minutes at most while another thread in the same folder works.
+A thread whose task you stopped does not light up and says **Stopped**.
 A click also opens the thread in the Codex app. The settings window's
 **Notifications** tab adds a notification or a sound for each reply:
 

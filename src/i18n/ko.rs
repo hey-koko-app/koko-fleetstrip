@@ -248,6 +248,7 @@ pub static KO: Strings = Strings {
     claude_all_idle: "모두 대기 중",
     claude_at_work: "작업 중",
     claude_new_reply: "새 답변",
+    claude_stopped: "중단됨",
     ago: |s| match s {
         s if s < 60 => "방금".into(),
         s if s < 3600 => format!("{}분 전", s / 60),

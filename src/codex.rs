@@ -7,9 +7,10 @@
 //! Both formats are Codex's own and not documented, so what is not understood
 //! is left out rather than guessed at.
 //!
-//! A thread whose task ends has replied, as a Claude Code session does.
+//! A thread whose task ends has replied, as a Claude Code session does; one
+//! whose turn was aborted, as when the user stops it, has not.
 
-use crate::claude::{Seen, Session, Source, Tracker};
+use crate::claude::{Ending, Seen, Session, Source, Tracker};
 use memchr::memmem::Finder;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -158,6 +159,8 @@ struct Story {
     read: u64,
     written: i64,
     busy: bool,
+    /// Whether its last turn was aborted rather than done.
+    aborted: bool,
     /// When its last task started or ended, and when its first started, in Unix milliseconds.
     changed: Option<i64>,
     started: Option<i64>,
@@ -234,11 +237,13 @@ impl Story {
         match l.payload.and_then(|p| p.kind).as_deref() {
             Some("task_started") => {
                 self.busy = true;
+                self.aborted = false;
                 self.changed = at.or(self.changed);
                 self.started = self.started.or(at);
             }
-            Some("task_complete" | "turn_aborted") => {
+            Some(end @ ("task_complete" | "turn_aborted")) => {
                 self.busy = false;
+                self.aborted = end == "turn_aborted";
                 self.changed = at.or(self.changed);
             }
             _ => {}
@@ -312,6 +317,7 @@ impl Threads {
                 busy: story.busy(now),
                 changed: story.changed,
                 started: story.started.or(Some(row.updated_at_ms)),
+                ending: if story.aborted { Ending::Stopped } else { Ending::Finished },
             });
         }
         self.stories.retain(|id, _| self.rows.iter().any(|r| &r.id == id));
@@ -401,7 +407,17 @@ mod tests {
         std::io::Write::write_all(&mut f, format!("{}\n", &done[30..]).as_bytes()).unwrap();
         story.follow(&path, &marks);
         assert!(!story.busy(now));
+        assert!(!story.aborted);
         assert_eq!(story.changed, Some(1_797_732_647_000));
+        // The next turn is stopped by the user: aborted, until one starts again.
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let (again, aborted) = (event("2026-12-20T02:11:00.000Z", "task_started"), event("2026-12-20T02:11:05.000Z", "turn_aborted"));
+        std::io::Write::write_all(&mut f, format!("{again}\n{aborted}\n").as_bytes()).unwrap();
+        story.follow(&path, &marks);
+        assert!(!story.busy(now) && story.aborted);
+        std::io::Write::write_all(&mut f, format!("{again}\n").as_bytes()).unwrap();
+        story.follow(&path, &marks);
+        assert!(story.busy(now) && !story.aborted);
         // A task long silent has ended.
         story.busy = true;
         assert!(!story.busy(story.written + SILENT_MS));

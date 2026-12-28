@@ -253,6 +253,7 @@ pub static JA: Strings = Strings {
     claude_all_idle: "すべて待機中",
     claude_at_work: "作業中",
     claude_new_reply: "新しい返信",
+    claude_stopped: "中断",
     ago: |s| match s {
         s if s < 60 => "たった今".into(),
         s if s < 3600 => format!("{}分前", s / 60),

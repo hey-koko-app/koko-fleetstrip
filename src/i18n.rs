@@ -266,6 +266,8 @@ pub struct Strings {
     pub claude_all_idle: &'static str,
     pub claude_at_work: &'static str,
     pub claude_new_reply: &'static str,
+    /// Under a session the user stopped.
+    pub claude_stopped: &'static str,
     /// How long ago, from seconds.
     pub ago: fn(i64) -> String,
     pub source: fn(&Source) -> String,
@@ -884,6 +886,7 @@ pub static EN: Strings = Strings {
     claude_all_idle: "All quiet",
     claude_at_work: "Working",
     claude_new_reply: "New reply",
+    claude_stopped: "Stopped",
     ago: |s| match s {
         s if s < 60 => "just now".into(),
         s if s < 3600 => format!("{} min ago", s / 60),
@@ -1405,6 +1408,7 @@ pub static ZH_HANS: Strings = Strings {
     claude_all_idle: "都空闲着",
     claude_at_work: "工作中",
     claude_new_reply: "新回复",
+    claude_stopped: "已停止",
     ago: |s| match s {
         s if s < 60 => "刚刚".into(),
         s if s < 3600 => format!("{} 分钟前", s / 60),
@@ -1919,6 +1923,7 @@ pub static ZH_HANT: Strings = Strings {
     claude_all_idle: "都閒置著",
     claude_at_work: "工作中",
     claude_new_reply: "新回覆",
+    claude_stopped: "已停止",
     ago: |s| match s {
         s if s < 60 => "剛剛".into(),
         s if s < 3600 => format!("{} 分鐘前", s / 60),

@@ -1,6 +1,7 @@
 //! The Claude Code and Codex widgets: the sessions or threads on this Mac,
 //! which are working, and which have replied and wait for the user. A reply lights the card's border
 //! and its row for half an hour at most, blinking for its first ten seconds.
+//! A session the user stopped does not light up: it says so in grey.
 //! A wave in the colour of work runs through the words of a session at work.
 
 use super::{Data, NARROW, ONE_ROW, s};
@@ -189,7 +190,7 @@ fn session_row(c: &mut Canvas, t: &Strings, session: &Session, row: Rect, now: i
     let (time, time_ink, tag, tag_ink) = match session.state {
         State::Working => (elapsed(now - session.since), th.cpu, t.claude_at_work, th.cpu),
         State::Replied => ((t.ago)((now - session.since) / 1000), th.warning_text, t.claude_new_reply, th.warning_text),
-        State::Idle => ((t.ago)((now - session.since) / 1000), th.ink3, "", th.ink3),
+        State::Idle => ((t.ago)((now - session.since) / 1000), th.ink3, if session.stopped { t.claude_stopped } else { "" }, th.ink3),
     };
     match session.state {
         State::Replied => {
@@ -227,6 +228,7 @@ mod tests {
             source: Source::Terminal,
             state: State::Idle,
             since: 0,
+            stopped: false,
         }
     }
 

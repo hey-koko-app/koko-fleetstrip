@@ -708,6 +708,9 @@ impl Contents {
         general.under(&make.button(t.edit_settings, Change::OpenFile));
         general.new_group();
         general.note(t.edit_settings_note);
+        general.under(&make.button(t.support, Change::Support));
+        general.new_group();
+        general.note(t.support_note);
 
         let panel = Form::new(mtm);
         let panels = make.choice(panel_items(t, &s.panels), Change::Panel);

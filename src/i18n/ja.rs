@@ -388,6 +388,8 @@ pub static JA: Strings = Strings {
     dark: "ダーク",
     edit_settings: "設定ファイルを編集…",
     edit_settings_note: "マシンの一覧とその他の設定はこのファイルにあります。保存すると数秒で反映されます。",
+    support: "FleetStrip を支援…",
+    support_note: "FleetStrip は無料です。気に入っていただけたら、GitHub Sponsors から支援できます。",
     start_at_login: "ログイン時に起動",
     setup_title: "FleetStrip をインストールしますか？",
     setup_message: |dir| format!("{dir} に現在のユーザー専用でインストールし、スタートメニューに追加します。既存の設定はそのまま残ります。"),

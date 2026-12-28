@@ -376,6 +376,8 @@ impl Contents {
         let login = f.toggle(t.start_at_login, Change::StartAtLogin);
         f.button(t.edit_settings, Change::OpenFile);
         f.note(t.edit_settings_note);
+        f.button(t.support, Change::Support);
+        f.note(t.support_note);
 
         let mut f = form(t.settings_panel);
         let panels = f.choice(t.panel_used, panel_items(t, &s.panels), Change::Panel);

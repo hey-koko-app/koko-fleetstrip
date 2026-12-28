@@ -415,6 +415,9 @@ pub struct Strings {
     /// Opens the settings file; and what else is in it.
     pub edit_settings: &'static str,
     pub edit_settings_note: &'static str,
+    /// Opens the page where a tip can be left; and what it is.
+    pub support: &'static str,
+    pub support_note: &'static str,
     pub start_at_login: &'static str,
     /// What the installer asks, on Windows, given the folder it installs to.
     pub setup_title: &'static str,
@@ -1021,6 +1024,8 @@ pub static EN: Strings = Strings {
     dark: "Dark",
     edit_settings: "Edit Settings File…",
     edit_settings_note: "The machines and a few more settings are listed in this file. Changes apply a few seconds after saving.",
+    support: "Support FleetStrip…",
+    support_note: "FleetStrip is free. If you like it, you can leave a tip through GitHub Sponsors.",
     start_at_login: "Start at login",
     setup_title: "Install FleetStrip?",
     setup_message: |dir| format!("It goes to {dir}, for you alone, and into the Start menu. Settings you have stay as they are."),
@@ -1542,6 +1547,8 @@ pub static ZH_HANS: Strings = Strings {
     dark: "深色",
     edit_settings: "编辑设置文件…",
     edit_settings_note: "机器列表和另外几项设置写在这个文件里，保存后几秒内生效。",
+    support: "赞助 FleetStrip…",
+    support_note: "FleetStrip 免费使用。喜欢的话，可以通过 GitHub Sponsors 打赏。",
     start_at_login: "登录时自动启动",
     setup_title: "安装 FleetStrip？",
     setup_message: |dir| format!("安装到 {dir}，只供你自己使用，并加入“开始”菜单。已有的设置保持不变。"),
@@ -2057,6 +2064,8 @@ pub static ZH_HANT: Strings = Strings {
     dark: "深色",
     edit_settings: "編輯設定檔…",
     edit_settings_note: "機器列表和另外幾項設定寫在這個檔案裡，儲存後幾秒內生效。",
+    support: "贊助 FleetStrip…",
+    support_note: "FleetStrip 免費使用。喜歡的話，可以透過 GitHub Sponsors 贊助。",
     start_at_login: "登入時自動啟動",
     setup_title: "安裝 FleetStrip？",
     setup_message: |dir| format!("安裝到 {dir}，只供你自己使用，並加入「開始」功能表。已有的設定保持不變。"),

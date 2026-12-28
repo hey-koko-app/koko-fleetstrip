@@ -459,6 +459,8 @@ impl Contents {
         let login = f.toggle(t.start_at_login, Change::StartAtLogin);
         f.button(t.edit_settings, Change::OpenFile);
         f.note(t.edit_settings_note, 34.0);
+        f.button(t.support, Change::Support);
+        f.note(t.support_note, 34.0);
         tallest = tallest.max(f.y);
 
         let mut f = Form { page: form(t.settings_panel), k: scale, font, y: MARGIN, on_change, acts: &mut acts, number: &number };

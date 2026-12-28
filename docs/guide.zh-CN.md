@@ -71,6 +71,7 @@ FleetStrip 一次只用一块屏。接了几块时，默认用找到的第一块
   韩语可选 Apple SD Gothic Neo（默认）、Nanum Gothic、Nanum Myeongjo、AppleMyungjo、BM Jua。每种语言各记各的选择。
 - **登录时自动启动**
 - **编辑设置文件…**：打开[设置文件](#设置文件)，机器列表和另外几项设置写在里面
+- **赞助 FleetStrip…**：在浏览器里打开 [GitHub Sponsors 页面](https://github.com/sponsors/zhengxwen)，愿意的话可以打赏；不打赏，功能也一样
 
 **屏幕**
 

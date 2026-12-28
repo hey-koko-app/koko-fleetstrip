@@ -101,6 +101,9 @@ Choose **Settings…** in the menu. Every change applies at once.
 - **Start at login**.
 - **Edit Settings File…**: opens the [settings file](#the-settings-file), where
   the machines and a few more settings are listed.
+- **Support FleetStrip…**: opens the [GitHub Sponsors
+  page](https://github.com/sponsors/zhengxwen) in your browser, to leave a tip if
+  you like. Nothing in FleetStrip depends on it.
 
 **Panel**
 

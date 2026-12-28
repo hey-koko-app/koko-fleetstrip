@@ -5,6 +5,9 @@
 use crate::config::{Appearance, FontSettings, Language, Orientation, ReplySettings, WindowKind};
 use crate::i18n::{Lang, Strings};
 
+/// Where to leave a tip for FleetStrip. Nothing in it depends on one.
+pub const SPONSOR: &str = "https://github.com/sponsors/zhengxwen";
+
 /// What the user changed or asked for in the window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -15,6 +18,8 @@ pub enum Change {
     StartAtLogin(bool),
     /// Opens the settings file.
     OpenFile,
+    /// Opens the page where a tip can be left.
+    Support,
     /// The panel's brightness in percent, sent all along while the slider is dragged.
     Brightness(u32),
     /// The panel to use, by its ID.

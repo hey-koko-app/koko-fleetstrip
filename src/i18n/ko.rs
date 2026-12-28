@@ -382,6 +382,8 @@ pub static KO: Strings = Strings {
     dark: "다크",
     edit_settings: "설정 파일 편집…",
     edit_settings_note: "기기 목록과 몇 가지 설정이 이 파일에 있습니다. 저장하면 몇 초 안에 적용됩니다.",
+    support: "FleetStrip 후원하기…",
+    support_note: "FleetStrip은 무료입니다. 마음에 드시면 GitHub Sponsors에서 후원할 수 있습니다.",
     start_at_login: "로그인 시 시작",
     setup_title: "FleetStrip을 설치하시겠습니까?",
     setup_message: |dir| format!("{dir}에 현재 사용자용으로 설치하고 시작 메뉴에 추가합니다. 기존 설정은 그대로 유지됩니다."),

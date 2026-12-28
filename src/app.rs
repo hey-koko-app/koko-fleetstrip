@@ -15,7 +15,7 @@ use crate::platform::linux::{
     session::{Asked, Running},
     shell::{self, CheckMenuItem, ControlFlow, Event, EventLoopBuilder, Icon, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, StartCause, Submenu, TrayIcon, TrayIconBuilder, accelerator::{Accelerator, Code, Modifiers}},
 };
-use crate::settings_window::{Change, Script};
+use crate::settings_window::{Change, SPONSOR, Script};
 use crate::snapshot::Look;
 #[cfg(unix)]
 use crate::signals;
@@ -1193,6 +1193,7 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
             window.show_login();
         }
         Change::OpenFile => open_settings_file(),
+        Change::Support => platform::open_address(SPONSOR),
         Change::Brightness(percent) => eng.set_brightness(percent),
         Change::Panel(id) => eng.use_panel(id),
         Change::Orientation(o) => eng.set_orientation(o),

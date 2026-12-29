@@ -204,7 +204,11 @@ pub enum Widget {
         name: String,
     },
     /// The machines no `Machine` widget shows; more than fit take turns.
-    Machines,
+    Machines {
+        /// Those that do not answer are left out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        hide_offline: bool,
+    },
     /// What the fleet's LLM servers do: tokens per second, requests, latency.
     Llm,
     /// Weather where `city` is; left empty, where this Mac's time zone is.
@@ -566,7 +570,7 @@ impl Kind {
             Kind::ThisMac => Widget::ThisMac,
             Kind::Fleet => Widget::Fleet,
             Kind::Machine => Widget::Machine { name: String::new() },
-            Kind::Machines => Widget::Machines,
+            Kind::Machines => Widget::Machines { hide_offline: false },
             Kind::Llm => Widget::Llm,
             Kind::Weather => Widget::Weather { city: String::new(), unit: TemperatureUnit::Auto },
             Kind::Sun => Widget::Sun { city: String::new() },
@@ -618,7 +622,7 @@ impl Widget {
             Widget::ThisMac => Kind::ThisMac,
             Widget::Fleet => Kind::Fleet,
             Widget::Machine { .. } => Kind::Machine,
-            Widget::Machines => Kind::Machines,
+            Widget::Machines { .. } => Kind::Machines,
             Widget::Llm => Kind::Llm,
             Widget::Weather { .. } => Kind::Weather,
             Widget::Sun { .. } => Kind::Sun,
@@ -912,7 +916,7 @@ pub fn default_layout(board: Board, preset: Preset) -> Vec<Placed> {
             p(Sensors, [16, 0], [4, 1]),
             p(Network, [16, 1], [4, 3]),
         ],
-        (Board::Strip, Preset::Fleet) => vec![p(ThisMac, [0, 0], [5, 4]), p(Fleet, [5, 0], [15, 1]), p(Machines, [5, 1], [15, 3])],
+        (Board::Strip, Preset::Fleet) => vec![p(ThisMac, [0, 0], [5, 4]), p(Fleet, [5, 0], [15, 1]), p(Machines { hide_offline: false }, [5, 1], [15, 3])],
         (Board::Standing, Preset::Alone) => vec![
             p(Clock, [0, 0], [4, 4]),
             p(Cpu, [0, 4], [4, 5]),
@@ -921,7 +925,7 @@ pub fn default_layout(board: Board, preset: Preset) -> Vec<Placed> {
             p(Sensors, [0, 16], [4, 1]),
             p(Network, [0, 17], [4, 3]),
         ],
-        (Board::Standing, Preset::Fleet) => vec![p(ThisMac, [0, 0], [4, 4]), p(Fleet, [0, 4], [4, 2]), p(Machines, [0, 6], [4, 14])],
+        (Board::Standing, Preset::Fleet) => vec![p(ThisMac, [0, 0], [4, 4]), p(Fleet, [0, 4], [4, 2]), p(Machines { hide_offline: false }, [0, 6], [4, 14])],
         (Board::Square, _) => vec![p(Cpu, [0, 0], [2, 2]), p(Gpu, [2, 0], [2, 2]), p(Memory, [0, 2], [2, 2]), p(Sensors, [2, 2], [2, 2])],
         (Board::Panel(_), _) => refit(board.model(), &default_layout(board.model(), preset), board),
     }
@@ -1143,7 +1147,7 @@ mod tests {
         assert_eq!(nearest_size(Board::Strip, &items, 0, [3, 3]), Some([4, 3]));
         assert_eq!(nearest_size(Board::Strip, &items, 0, [2, 4]), Some([3, 4]));
         // The clock next to it is in the way of anything wider than five columns.
-        let machines = vec![Placed::new(Widget::Machines, [0, 0], [2, 2]), Placed::new(Widget::Clock, [5, 0], [2, 2])];
+        let machines = vec![Placed::new(Widget::Machines { hide_offline: false }, [0, 0], [2, 2]), Placed::new(Widget::Clock, [5, 0], [2, 2])];
         assert_eq!(nearest_size(Board::Strip, &machines, 0, [9, 3]), Some([5, 3]));
     }
 
@@ -1229,5 +1233,19 @@ mod tests {
         assert_eq!(read("widget = \"countdown\"\ntitle = \"春节\"\ndate = \"2027-02-06\""), countdown);
         let text = toml::to_string(&Placed::new(Kind::Countdown.widget(), [0, 0], [2, 2])).unwrap();
         assert!(!text.contains("title") && !text.contains("date"), "{text}");
+    }
+
+    #[test]
+    fn other_machines_read_as_written() {
+        let read = |text: &str| toml::from_str::<Placed>(&format!("{text}\nat = [0, 0]\nsize = [4, 4]\n")).unwrap().widget;
+        // Written before it had the option, every machine shows.
+        assert_eq!(read("widget = \"machines\""), Widget::Machines { hide_offline: false });
+        let hiding = Widget::Machines { hide_offline: true };
+        assert_eq!(read("widget = \"machines\"\nhide_offline = true"), hiding);
+        let text = toml::to_string(&Placed::new(hiding.clone(), [0, 0], [4, 4])).unwrap();
+        assert!(text.contains("hide_offline = true"), "{text}");
+        assert_eq!(toml::from_str::<Placed>(&text).unwrap().widget, hiding);
+        let text = toml::to_string(&Placed::new(Kind::Machines.widget(), [0, 0], [4, 4])).unwrap();
+        assert!(!text.contains("hide_offline"), "{text}");
     }
 }

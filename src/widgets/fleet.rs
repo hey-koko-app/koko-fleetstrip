@@ -1,6 +1,6 @@
 //! Widgets about the other machines.
 
-use super::{Data, NARROW, ONE_ROW, pages, pct, reading, s, turn};
+use super::{Data, NARROW, ONE_ROW, fit, pages, pct, reading, s, turn};
 use crate::fleet::{Alert, Fleet, Llm, Unit};
 use crate::i18n::Strings;
 use crate::layout::GAP;
@@ -363,10 +363,15 @@ fn compact(c: &mut Canvas, t: &Strings, u: &Unit, r: Rect) {
 // MARK: The other machines
 
 /// How a group of machines is split into cards: the machines no other widget
-/// shows, and where the cards of a page go.
-fn slots<'a>(d: &Data<'a>, pinned: &[&str], r: Rect) -> (Vec<&'a Unit>, Vec<Rect>) {
+/// shows, those offline left out if `hide_offline`, and where the cards of a page go.
+fn slots<'a>(d: &Data<'a>, pinned: &[&str], hide_offline: bool, r: Rect) -> (Vec<&'a Unit>, Vec<Rect>) {
     let Some(fleet) = d.fleet else { return (Vec::new(), Vec::new()) };
-    let units: Vec<&Unit> = fleet.units.iter().filter(|u| !pinned.iter().any(|p| u.name.eq_ignore_ascii_case(p) || u.id == *p)).collect();
+    let units: Vec<&Unit> = fleet
+        .units
+        .iter()
+        .filter(|u| !pinned.iter().any(|p| u.name.eq_ignore_ascii_case(p) || u.id == *p))
+        .filter(|u| u.online || !hide_offline)
+        .collect();
     if units.is_empty() {
         return (units, Vec::new());
     }
@@ -401,8 +406,8 @@ fn slots<'a>(d: &Data<'a>, pinned: &[&str], r: Rect) -> (Vec<&'a Unit>, Vec<Rect
     (units, cells)
 }
 
-pub fn machines_chrome(d: &Data, pinned: &[&str], r: Rect, key: &mut String) {
-    let (units, cells) = slots(d, pinned, r);
+pub fn machines_chrome(d: &Data, pinned: &[&str], hide_offline: bool, r: Rect, key: &mut String) {
+    let (units, cells) = slots(d, pinned, hide_offline, r);
     match pages(units.len(), cells.len(), d) {
         // While a page turns its cards move, drawn each time: none are kept.
         (_, Some(_)) => key.push('~'),
@@ -416,14 +421,22 @@ pub fn machines_chrome(d: &Data, pinned: &[&str], r: Rect, key: &mut String) {
 }
 
 /// The machines no other widget of the layout shows, one card each; more than
-/// fit take turns.
-pub fn machines(c: &mut Canvas, t: &Strings, d: &Data, pinned: &[&str], r: Rect) {
-    let (units, cells) = slots(d, pinned, r);
+/// fit take turns. Those offline are left out if `hide_offline`.
+pub fn machines(c: &mut Canvas, t: &Strings, d: &Data, pinned: &[&str], hide_offline: bool, r: Rect) {
+    let (units, cells) = slots(d, pinned, hide_offline, r);
     if units.is_empty() {
         c.plain_card(r);
         let th = c.theme();
-        let word = if d.fleet.is_some_and(|f| !f.units.is_empty()) { t.no_other_machines } else { t.no_machines };
-        c.text_max(word, r.mid_x(), r.mid_y() + 8.0, s(22.0).color(th.ink3).center(), r.w - 32.0);
+        let word = if d.fleet.is_none_or(|f| f.units.is_empty()) {
+            t.no_machines
+        } else if hide_offline && !slots(d, pinned, false, r).0.is_empty() {
+            t.others_offline
+        } else {
+            t.no_other_machines
+        };
+        let max = r.w - 32.0;
+        let size = fit(c, word, &[22.0, 18.0, 15.0], Weight::Medium, max);
+        c.text_max(word, r.mid_x(), r.mid_y() + 8.0, s(size).color(th.ink3).center(), max);
         return;
     }
     let page = |c: &mut Canvas, first: usize| {
@@ -445,6 +458,35 @@ mod tests {
     use crate::timefmt::LocalTime;
     use std::collections::HashMap;
 
+    /// Runs `f` on what widgets are drawn from: `fleet`, at `unix` and `moment`, and nothing else.
+    fn with_fleet<R>(fleet: &Fleet, unix: i64, moment: i64, f: impl FnOnce(&Data) -> R) -> R {
+        let now = LocalTime { unix, year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, weekday: 4, offset: 0 };
+        let d = Data {
+            local: &Default::default(),
+            fleet: Some(fleet),
+            history: &HashMap::new(),
+            llm_history: &crate::metrics::History::default(),
+            now: &now,
+            moment,
+            weather: &HashMap::new(),
+            air: &HashMap::new(),
+            quotes: &HashMap::new(),
+            fahrenheit: false,
+            red_rises: false,
+            claude: &[],
+            usage: &crate::claude_usage::Reading::default(),
+            tokens: None,
+            codex: &[],
+            codex_usage: &crate::claude_usage::Reading::default(),
+            codex_tokens: None,
+            media: &crate::media::Book::new(),
+            media_scale: 1.0,
+            zones: &crate::zones::Book::new(),
+            week_start: 1,
+        };
+        f(&d)
+    }
+
     /// Four Sparks and a PC in the six by three cards of the fleet desktop:
     /// two at a time, every one of them in turn, and never one alone.
     #[test]
@@ -452,43 +494,20 @@ mod tests {
         let names = ["DGX-Spark0", "DGX-Spark1", "DGX-Spark2", "DGX-Spark3", "RTX5090"];
         let units = names.iter().map(|n| Unit { id: n.to_string(), name: n.to_string(), online: true, ..Default::default() }).collect();
         let fleet = Fleet { units };
-        let (local, history, weather, quotes) = (Default::default(), HashMap::new(), HashMap::new(), HashMap::new());
         let r = Board::Strip.rect([4, 1], [6, 3]);
         let mut seen = Vec::new();
         // Pages a few seconds into each turn, then three moments of turning to the third.
         let moments = (5..60).step_by(10).map(|s| (s, s * 1000)).chain([(20, 20_000), (20, 20_300), (20, 20_700)]);
         let mut turns = Vec::new();
         for (unix, moment) in moments {
-            let now = LocalTime { unix, year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, weekday: 4, offset: 0 };
-            let d = Data {
-                local: &local,
-                fleet: Some(&fleet),
-                history: &history,
-                llm_history: &crate::metrics::History::default(),
-                now: &now,
-                moment,
-                weather: &weather,
-                air: &HashMap::new(),
-                quotes: &quotes,
-                fahrenheit: false,
-                red_rises: false,
-                claude: &[],
-                usage: &crate::claude_usage::Reading::default(),
-                tokens: None,
-                codex: &[],
-                codex_usage: &crate::claude_usage::Reading::default(),
-                codex_tokens: None,
-                media: &crate::media::Book::new(),
-                media_scale: 1.0,
-                zones: &crate::zones::Book::new(),
-                week_start: 1,
-            };
-            let (units, cells) = slots(&d, &[], r);
-            let (first, turning) = pages(units.len(), cells.len(), &d);
-            let shown: Vec<&str> = units.iter().skip(first).zip(&cells).map(|(u, _)| u.name.as_str()).collect();
-            assert_eq!(shown.len(), 2, "{shown:?}");
-            seen.push(shown.join(" "));
-            turns.push(turning);
+            with_fleet(&fleet, unix, moment, |d| {
+                let (units, cells) = slots(d, &[], false, r);
+                let (first, turning) = pages(units.len(), cells.len(), d);
+                let shown: Vec<&str> = units.iter().skip(first).zip(&cells).map(|(u, _)| u.name.as_str()).collect();
+                assert_eq!(shown.len(), 2, "{shown:?}");
+                seen.push(shown.join(" "));
+                turns.push(turning);
+            });
         }
         assert_eq!(
             seen[..3],
@@ -499,6 +518,24 @@ mod tests {
         assert_eq!(turns[6], None);
         assert!(matches!(turns[7], Some((2, k)) if (0.4..0.6).contains(&k)), "{:?}", turns[7]);
         assert_eq!(turns[8], None);
+    }
+
+    /// Asked to, Other Machines leaves out those offline, and the rest get their room.
+    #[test]
+    fn machines_offline_can_be_left_out() {
+        let unit = |n: &str, online| Unit { id: n.into(), name: n.into(), online, ..Default::default() };
+        let fleet = Fleet { units: vec![unit("DGX-Spark0", true), unit("DGX-Spark1", false), unit("RTX5090", true)] };
+        let r = Board::Strip.rect([5, 1], [15, 3]);
+        with_fleet(&fleet, 5, 5_000, |d| {
+            let shown = |pinned: &[&str], hide| {
+                let (units, cells) = slots(d, pinned, hide, r);
+                (units.iter().map(|u| u.name.clone()).collect::<Vec<_>>(), cells.len())
+            };
+            assert_eq!(shown(&[], false), (vec!["DGX-Spark0".into(), "DGX-Spark1".into(), "RTX5090".into()], 3));
+            assert_eq!(shown(&[], true), (vec!["DGX-Spark0".into(), "RTX5090".into()], 2));
+            // With those online shown by other widgets, none is left.
+            assert_eq!(shown(&["DGX-Spark0", "RTX5090"], true), (vec![], 0));
+        });
     }
 }
 

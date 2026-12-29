@@ -83,7 +83,7 @@ pub struct Data<'a> {
 pub fn chrome(w: &Widget, d: &Data, pinned: &[&str], r: Rect, key: &mut String) {
     match w {
         Widget::Machine { name } => fleet::machine_chrome(d, name, key),
-        Widget::Machines => fleet::machines_chrome(d, pinned, r, key),
+        Widget::Machines { hide_offline } => fleet::machines_chrome(d, pinned, *hide_offline, r, key),
         Widget::Claude => claude::chrome(d, key),
         Widget::Llm => llm::chrome(d, key),
         Widget::ClaudeUsage => claude_usage::chrome(d, key),
@@ -112,7 +112,7 @@ pub fn draw(c: &mut Canvas, t: &Strings, d: &Data, w: &Widget, pinned: &[&str], 
         Widget::ThisMac => local::this_mac(c, t, m, d.now, r),
         Widget::Fleet => fleet::summary(c, t, d.fleet, r),
         Widget::Machine { name } => fleet::machine(c, t, d, name, r),
-        Widget::Machines => fleet::machines(c, t, d, pinned, r),
+        Widget::Machines { hide_offline } => fleet::machines(c, t, d, pinned, *hide_offline, r),
         Widget::Llm => llm::draw(c, t, d, r),
         Widget::Weather { city, unit } => weather::draw(c, t, &Data { fahrenheit: unit.or(d.fahrenheit), ..*d }, city, r),
         Widget::Sun { city } => sun::draw(c, t, d, city, r),

@@ -329,7 +329,7 @@ widgets never overlap. Each desktop has its own layout of each picture.
 | This Mac: the time and its load in one card | 4×4, 5×4, 4×5 |
 | Fleet Summary | 4×1, 4×2, and one row 6 to 20 wide |
 | Machine: one machine, by name | 2×2, 3×3, 4×3 |
-| Other Machines: the rest, taking turns when they do not fit | any, from 2×2 |
+| Other Machines: the rest, taking turns when they do not fit; those offline can be left out | any, from 2×2 |
 | LLM Serving | 4×1, 2×2, 4×2, 4×3, 4×4 |
 | Weather | 2×2, 4×2, 4×4 |
 | Sunrise & Sunset | 2×1, 4×1, 2×2, 4×2, 4×4 |
@@ -368,10 +368,10 @@ square), and the panel follows each change:
   100%, 75% or 50%, or click it to choose one from a menu. A size the screen has
   no room for is not offered. The next time, editing opens at the size chosen.
 - Click the × in the top-right corner of the widget under the mouse to remove it.
-- Right-click a widget for its size, its options (which machine, the city or
-  cities, the symbols, the date, the pictures) or to remove it. Right-click a
-  free cell and choose **Add Widgets…** for the previews: those clicked then go
-  near that cell.
+- Right-click a widget for its size, its options (which machine, whether
+  offline machines show, the city or cities, the symbols, the date, the
+  pictures) or to remove it. Right-click a free cell and choose
+  **Add Widgets…** for the previews: those clicked then go near that cell.
 - The same menu switches to another desktop or picture, manages the desktops,
   puts the picture back to the Fleet or This Mac layout or empties it, and ends
   editing.

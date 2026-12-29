@@ -693,6 +693,7 @@ const HEADER: &str = "\
 # at        its top-left cell, [column, row] from [0, 0]
 # size      [columns, rows]
 # name      machine: the name of the machine to show
+# hide_offline  machines: true to leave out the machines that are offline
 # city      weather, sun, air-quality, sky: a city, or \"latitude, longitude\"; left out, the city of this Mac's time zone
 #           analog-clock: a city, or a time zone such as \"Asia/Tokyo\"; left out, this Mac's time
 # cities    world-clock: cities or time zones, up to four, \"\" for this Mac's

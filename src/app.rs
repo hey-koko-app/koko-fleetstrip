@@ -260,6 +260,8 @@ enum Action {
     Size(usize, [u8; 2]),
     Remove(usize),
     Machine(usize, String),
+    /// Whether an Other Machines widget leaves out those offline.
+    HideOffline(usize, bool),
     City(usize),
     /// The unit of a weather widget's temperatures.
     WeatherUnit(usize, TemperatureUnit),
@@ -445,6 +447,9 @@ fn edit_menu(t: &Strings, e: &Editor, target: Target, units: &[String], desktops
                         let _ = machines.append(&check(u, true, u.eq_ignore_ascii_case(name), Action::Machine(i, u.clone())));
                     }
                     let _ = menu.append(&machines);
+                }
+                Widget::Machines { hide_offline } => {
+                    let _ = menu.append(&check(t.hide_offline, true, *hide_offline, Action::HideOffline(i, !*hide_offline)));
                 }
                 Widget::Weather { unit, .. } => {
                     let _ = menu.append(&item(t.set_city, true, Action::City(i)));
@@ -920,6 +925,10 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
                         Action::Size(i, size) => ed.editor.resize(i, size),
                         Action::Remove(i) => ed.editor.remove(i),
                         Action::Machine(i, name) => ed.editor.set_widget(i, Widget::Machine { name }),
+                        Action::HideOffline(i, on) => match ed.editor.items.get(i).map(|p| &p.widget) {
+                            Some(Widget::Machines { .. }) => ed.editor.set_widget(i, Widget::Machines { hide_offline: on }),
+                            _ => false,
+                        },
                         Action::WeatherUnit(i, unit) => match ed.editor.items.get(i).map(|p| p.widget.clone()) {
                             Some(Widget::Weather { city, .. }) => ed.editor.set_widget(i, Widget::Weather { city, unit }),
                             _ => false,

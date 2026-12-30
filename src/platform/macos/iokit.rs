@@ -229,9 +229,6 @@ pub struct Thermometers {
     ssd: Vec<CFTypeRef>,
 }
 
-// SAFETY: the client and services are only used from the thread that samples.
-unsafe impl Send for Thermometers {}
-
 impl Thermometers {
     pub fn open() -> Option<Self> {
         // SAFETY: plain object creation; ownership is kept in Cf.

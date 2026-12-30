@@ -8,12 +8,13 @@ use crate::platform::macos::cf;
 use crate::platform::macos::iokit::{self, Smc, Thermometers};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub struct Sampler {
     pub now: LocalSnapshot,
     smc: Option<Smc>,
-    thermometers: Option<Thermometers>,
+    temperatures: Temperatures,
     last_ticks: Vec<(u64, u64)>,
     last_net: Option<(u64, u64)>,
     /// Interface indexes of the physical network ports.
@@ -28,12 +29,43 @@ pub struct Sampler {
     page_size: f64,
 }
 
+/// The hottest chip and SSD sensors, °C, read every five seconds on a thread of
+/// their own: they take tens of milliseconds, for which what moves in the
+/// picture would stop.
+struct Temperatures(Arc<Mutex<(f64, f64)>>);
+
+impl Temperatures {
+    fn watch() -> Self {
+        let read = Arc::new(Mutex::new((0.0, 0.0)));
+        // Reads for as long as there is someone to read for.
+        let shared = Arc::downgrade(&read);
+        let started = std::thread::Builder::new().name("temperatures".into()).spawn(move || {
+            let Some(sensors) = Thermometers::open() else { return };
+            loop {
+                let now = (sensors.chip(), sensors.ssd());
+                let Some(read) = shared.upgrade() else { return };
+                *read.lock().unwrap() = now;
+                drop(read);
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        });
+        if let Err(e) = started {
+            eprintln!("FleetStrip: temperatures not read: {e}");
+        }
+        Self(read)
+    }
+
+    fn now(&self) -> (f64, f64) {
+        *self.0.lock().unwrap()
+    }
+}
+
 impl Sampler {
     pub fn new() -> Self {
         let mut s = Self {
             now: LocalSnapshot::default(),
             smc: Smc::open(),
-            thermometers: Thermometers::open(),
+            temperatures: Temperatures::watch(),
             last_ticks: Vec::new(),
             last_net: None,
             ports: Vec::new(),
@@ -63,13 +95,7 @@ impl Sampler {
         self.sample_memory();
         self.sample_network(dt);
         self.sample_disk_io(dt);
-        // The temperature sensors take tens of milliseconds to read and change slowly.
-        if self.count % 5 == 0 {
-            if let Some(th) = &self.thermometers {
-                self.now.chip_temp = th.chip();
-                self.now.ssd_temp = th.ssd();
-            }
-        }
+        (self.now.chip_temp, self.now.ssd_temp) = self.temperatures.now();
         if self.count % 2 == 0 {
             if let Some(smc) = &self.smc {
                 self.now.power = smc.float("PSTR");

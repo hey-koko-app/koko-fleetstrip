@@ -81,6 +81,8 @@ Choose **Settings…** in the menu. Every change applies at once.
   日本語 or 한국어.
 - **Appearance** of the panel and the floating window: match the system, light
   or dark.
+- **Background**: none (the default), or a season behind the cards, see
+  [Backgrounds](#backgrounds).
 - **Font for letters & digits** and **Font for Chinese**: the fonts every
   widget writes in. For letters and digits: SF Pro Rounded (the default), New
   York, Avenir Next, Helvetica Neue or SF Mono; for Chinese: Yuanti SC
@@ -161,6 +163,37 @@ once a panel connects, and the next start goes by the setting again.
   replies. Both are off until you choose them.
 - **Codex**: the same when a Codex thread replies.
 
+### Backgrounds
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="images/seasons-light.webp">
+  <img src="images/seasons-dark.webp" alt="Spring, summer, autumn and winter behind the same widgets" width="100%">
+</picture>
+
+A background is behind the cards of every desktop, on the panel and in the
+floating window. The cards are then frosted glass: the scene shows through them,
+blurred, and all of it between them.
+
+| | Dark | Light |
+|---|---|---|
+| **Spring** | Cherry blossoms by moonlight, petals falling | The same by day |
+| **Summer** | The Milky Way, twinkling stars and fireflies | Clouds, dandelion fluff and a few green leaves on the wind |
+| **Autumn** | Sunset over the hills, maple leaves falling | The same by day |
+| **Winter** | Northern lights over a snowy wood, snow falling | The same by day |
+
+**Match the Season** shows the season it is, from the solar terms the Chinese
+calendar begins them on: spring from early February, summer from early May,
+autumn from early August and winter from early November. In a time zone south of
+the equator they are the other way round.
+
+A background moves slowly, at eight pictures a second, all in full colour
+resolution, so that text stays as sharp as without one. On an M6 Mac mini that
+takes some 2% of a CPU core more for the floating window at 50%, and some 10%
+for the 11.3" panel, whose pictures are also encoded and sent.
+
+While a screen saver runs or the screen is locked, there is no background, on
+the panel either; it is back within a second or so of your return.
+
 ## The settings file
 
 The settings window writes to `~/.config/fleetstrip/settings.toml`, read by both
@@ -172,6 +205,7 @@ seconds. (Settings from earlier versions, in
 ```toml
 language = "auto"      # auto, en, zh-Hans, zh-Hant, ja, ko
 appearance = "auto"    # auto, light, dark
+background = "none"    # none, spring, summer, autumn, winter, or auto for the season it is
 
 [display]
 panel = "0416:5302"          # the panel to use of several, by its id below; left out, the first

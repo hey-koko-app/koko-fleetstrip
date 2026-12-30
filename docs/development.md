@@ -35,6 +35,9 @@ Options:
 - `--vertical` draws the panel's picture standing, as for a panel on its end.
 - `--panel 1280x480` draws the picture for a panel of that many pixels, with the
   layout it has or is fitted for it.
+- `--background spring` has a season behind the cards (or `none`, `auto`,
+  `summer`, `autumn`, `winter`); left out, `local`, `live` and `square` have what
+  the settings file says, and the others none.
 - `--edit` adds what the layout editor shows.
 - `--desktop NAME` draws that desktop of the settings file, for `local` and `live`.
 - `--size 4x2` draws a single widget at that many columns and rows; left out,
@@ -42,9 +45,11 @@ Options:
 
 The pictures in the README come from the `demo` and `demo-widgets` modes,
 drawn inside the panel's case, from the `widget` mode, each widget alone
-and light only, and from `make-icon`, the app icon at 256 pixels. The picture in the media widget is drawn by the snapshot
-itself, so no photograph is needed. They are kept as lossless WebP, about half
-the size of PNG, made with `cwebp` (`brew install webp`):
+and light only, and from `make-icon`, the app icon at 256 pixels. The picture
+in the media widget is drawn by the snapshot itself, so no photograph is
+needed. They are kept as lossless WebP, about half the size of PNG, made with
+`cwebp` (`brew install webp`); the seasons in the guide, large that way, at
+quality 90:
 
 ```sh
 out=$(mktemp -d)
@@ -63,6 +68,14 @@ for f in $out/widget-*.png; do
 done
 cargo run --release --example make-icon -- $out/FleetStrip.iconset
 cwebp -quiet -lossless -z 9 $out/FleetStrip.iconset/icon_128x128@2x.png -o docs/images/icon.webp
+for look in dark light; do
+  for season in spring summer autumn winter; do
+    cargo run --release -- snapshot $out/$season-$look.png demo-widgets --lang en --appearance $look --background $season --scale 0.75
+  done
+  ffmpeg -v error -i $out/spring-$look.png -i $out/summer-$look.png -i $out/autumn-$look.png -i $out/winter-$look.png \
+    -filter_complex vstack=inputs=4 $out/seasons-$look.png        # the four, one under the other
+  cwebp -quiet -q 90 $out/seasons-$look.png -o docs/images/seasons-$look.webp
+done
 cargo run --release --example make-icon -- packaging/windows/fleetstrip.ico
 cargo run --release --example make-icon -- packaging/linux/fleetstrip.png
 ```
@@ -105,6 +118,7 @@ window of X's shows.
 | `src/feeds/` | Weather and air quality (Open-Meteo) and quotes (Yahoo Finance) |
 | `src/lunar/` | The Chinese calendar: lunar dates, solar terms and festivals, from tables `scripts/lunar-tables.py` makes |
 | `src/sky/` | The sky over a place: where the stars, the sun, the moon and the planets stand, and the moon's phases; the stars from tables `scripts/sky-tables.py` makes |
+| `src/seasons/` | The seasons as backgrounds: which it is now, and what each looks like (`scene.rs`), drawn from the time alone |
 | `src/zones.rs` | Cities' time zones for the clocks, found by name and, failing that, with Open-Meteo's geocoding |
 | `src/claude.rs` | The Claude Code sessions on this Mac, and which have replied |
 | `src/claude_usage.rs` | How much of the Claude plan's limits is used, as Claude Code's `/usage` hears it |
@@ -115,9 +129,9 @@ window of X's shows.
 | `src/media.rs` | Pictures and videos for the media widget, taking turns and playing. macOS reads them with ImageIO and AVFoundation, Windows with WIC and Media Foundation, Linux with the [image](https://crates.io/crates/image) crate, libheif and `ffmpeg` (`src/platform/`) |
 | `src/i18n.rs`, `src/i18n/` | Every word the user sees, per language |
 | `src/theme.rs` | Light and dark colours |
-| `src/render/` | Drawing and text on a CPU canvas ([tiny-skia](https://crates.io/crates/tiny-skia), [rustybuzz](https://crates.io/crates/rustybuzz)) |
+| `src/render/` | Drawing and text on a CPU canvas ([tiny-skia](https://crates.io/crates/tiny-skia), [rustybuzz](https://crates.io/crates/rustybuzz)), and a scene behind glass cards (`backdrop.rs`) |
 | `src/output.rs` | Rotation, padding, and JPEG or raw encoding ([mozjpeg](https://crates.io/crates/mozjpeg)) |
-| `src/engine.rs` | The once-a-second loop |
+| `src/engine.rs` | The once-a-second loop, and the pictures between the seconds while something moves |
 | `src/floating.rs` | Size of the floating window and where it snaps (the window itself is in `src/platform/`) |
 | `src/settings_window.rs` | What the settings window offers and tells the app (the window itself is in `src/platform/`) |
 | `src/app.rs` | Menu bar icon and menu ([tray-icon](https://crates.io/crates/tray-icon)), and what the choices in them and in the settings window do |

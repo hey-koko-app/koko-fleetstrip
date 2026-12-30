@@ -103,7 +103,8 @@ picture per second: full colour resolution keeps small coloured text sharp, and
 a status display has no need for more. While a picture moves (a video, a
 picture fading into the next) it sends 4:2:0 pictures 20 times a second, as
 Thermalright's app does for its 24-frame videos; once the picture stands still,
-4:4:4 again.
+4:4:4 again. A season behind the cards moves slowly enough for eight pictures a
+second, which leaves the panel time to decode them at 4:4:4.
 
 ## HID panels
 

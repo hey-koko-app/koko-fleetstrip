@@ -21,6 +21,9 @@ you run, such as a cluster of NVIDIA DGX Sparks.
   and remove them.
 - **Desktops**: as many sets of widgets as you like, switched from the menu bar
   or with a swipe on the floating window, or taking turns every few minutes.
+- **The seasons behind it all**, if you like: cherry petals, fireflies, maple
+  leaves or snow drift by behind frosted cards, in the season it is or the one
+  you choose. See [Backgrounds](docs/guide.md#backgrounds).
 - **On your screen too**: a floating window shows the same picture, or a square
   of widgets, and works without a panel.
 - **On Windows and Linux as well**, with the same menu, floating window, layout

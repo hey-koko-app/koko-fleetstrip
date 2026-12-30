@@ -28,18 +28,6 @@
   Claude 和 Codex 用量，以及时钟里认不出的城市。
 - **英文、简体中文、繁体中文、日语和韩语，浅色和深色。**
 
-## 四季动态背景
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/backgrounds-light.webp">
-  <img src="docs/images/backgrounds-dark.webp" alt="小组件后面缓缓变化的四季：樱花和飘落的花瓣、萤火虫或白云、枫叶、雪花" width="75%">
-</picture>
-
-<sub>从上到下是春、夏、秋、冬，速度和屏幕上一样（英文界面）。图中为示例数据。</sub>
-
-在 **设置… ▸ 通用 ▸ 背景** 里选一个季节，或者选 **随季节**，跟着节气自动换。每个季节都有深色和浅色两种画面；
-默认不开。详见[背景](docs/guide.zh-CN.md#背景)。
-
 ## 小组件
 
 <picture>
@@ -221,6 +209,18 @@
 | **图片和视频** | 一个文件夹里的照片、动图和视频轮流显示 |
 
 小组件只在正在显示时才读取数据。每个小组件的数据从哪里来，见[使用说明](docs/guide.zh-CN.md#各个小组件)。
+
+## 四季动态背景
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/backgrounds-light.webp">
+  <img src="docs/images/backgrounds-dark.webp" alt="小组件后面缓缓变化的四季：樱花和飘落的花瓣、萤火虫或白云、枫叶、雪花" width="75%">
+</picture>
+
+<sub>从上到下是春、夏、秋、冬，速度和屏幕上一样（英文界面）。图中为示例数据。</sub>
+
+在 **设置… ▸ 通用 ▸ 背景** 里选一个季节，或者选 **随季节**，跟着节气自动换。每个季节都有深色和浅色两种画面；
+默认不开。详见[背景](docs/guide.zh-CN.md#背景)。
 
 ## 支持的屏幕
 

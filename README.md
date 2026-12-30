@@ -37,19 +37,6 @@ you run, such as a cluster of NVIDIA DGX Sparks.
   know.
 - **English, 简体中文, 繁體中文, 日本語 and 한국어, light and dark.**
 
-## Backgrounds that move with the seasons
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/backgrounds-light.webp">
-  <img src="docs/images/backgrounds-dark.webp" alt="The four seasons moving slowly behind the widgets: cherry blossoms and falling petals, fireflies or clouds, maple leaves, and snow" width="75%">
-</picture>
-
-<sub>Spring, summer, autumn and winter, from the top, at the pace they move on the panel. Sample data.</sub>
-
-Choose one in **Settings… ▸ General ▸ Background**, or **Match the Season** to
-have the one it is. Each has a dark and a light look, and it is off until you
-choose it. [More about backgrounds](docs/guide.md#backgrounds).
-
 ## Widgets
 
 <picture>
@@ -232,6 +219,19 @@ Every widget on its own:
 
 A widget reads its data only while it is on show. The
 [guide](docs/guide.md#each-widget) tells where each one's data comes from.
+
+## Backgrounds that move with the seasons
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/backgrounds-light.webp">
+  <img src="docs/images/backgrounds-dark.webp" alt="The four seasons moving slowly behind the widgets: cherry blossoms and falling petals, fireflies or clouds, maple leaves, and snow" width="75%">
+</picture>
+
+<sub>Spring, summer, autumn and winter, from the top, at the pace they move on the panel. Sample data.</sub>
+
+Choose one in **Settings… ▸ General ▸ Background**, or **Match the Season** to
+have the one it is. Each has a dark and a light look, and it is off until you
+choose it. [More about backgrounds](docs/guide.md#backgrounds).
 
 ## Supported panels
 

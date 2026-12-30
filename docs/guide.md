@@ -176,7 +176,7 @@ blurred, and all of it between them.
 
 | | Dark | Light |
 |---|---|---|
-| **Spring** | Cherry blossoms by moonlight, petals falling | The same by day |
+| **Spring** | Cherry blossoms by moonlight, stirring in a light breeze, petals falling | The same by day |
 | **Summer** | The Milky Way, twinkling stars and fireflies | Clouds, dandelion fluff and a few green leaves on the wind |
 | **Autumn** | Sunset over the hills, maple leaves falling | The same by day |
 | **Winter** | Northern lights over a snowy wood, snow falling | The same by day |

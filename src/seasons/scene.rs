@@ -1,5 +1,5 @@
-//! What a season looks like behind the cards: a still picture, drawn once, and
-//! what moves over it. Where a petal or a snowflake is follows from the time
+//! What a season looks like behind the cards: a still picture, drawn once, what
+//! stirs in its place on it, and what moves over it all. Where a petal or a snowflake is follows from the time
 //! alone, so that any number of pictures a second, or one left out, looks
 //! right. All of it is drawn here; there are no picture files.
 
@@ -18,7 +18,7 @@ const PACE: f64 = 0.25;
 /// Draws the part of the scene that stands still over all of `p`, a picture of
 /// `width` x `height` units at `scale` pixels per unit.
 pub fn still(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32) {
-    let mut b = Brush { p, w: width, h: height, k: scale };
+    let mut b = Brush { p, w: width, h: height, k: scale, open: None };
     match (season, mode) {
         (Season::Spring, Mode::Dark) => b.spring_night(),
         (Season::Spring, Mode::Light) => b.spring_day(),
@@ -30,9 +30,22 @@ pub fn still(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, 
     }
 }
 
-/// Draws what moves, `t` seconds on, over the still part.
+/// Whether anything stirs in its place in the scene of `season`.
+pub fn stirs(season: Season) -> bool {
+    season == Season::Spring
+}
+
+/// Draws what stirs in its place, `t` seconds on, over the still part: as much
+/// of it as `open` lets show, a byte for each pixel, or all of it.
+pub fn stirring(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32, t: f64, open: Option<&[u8]>) {
+    if stirs(season) {
+        Brush { p, w: width, h: height, k: scale, open }.blossoms(mode, t * PACE);
+    }
+}
+
+/// Draws what moves over all of it, `t` seconds on.
 pub fn moving(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32, t: f64) {
-    let mut b = Brush { p, w: width, h: height, k: scale };
+    let mut b = Brush { p, w: width, h: height, k: scale, open: None };
     let t = t * PACE;
     match (season, mode) {
         (Season::Spring, mode) => b.petals(mode, t),
@@ -111,6 +124,15 @@ struct Falling {
     seed: u32,
 }
 
+/// A branch: where it comes in, which way, how long and thick it is, and by which chance it grows.
+struct Tree {
+    from: (f32, f32),
+    dir: f32,
+    long: f32,
+    thick: f32,
+    seed: u32,
+}
+
 /// Part of a branch: from, to, and how thick.
 type Limb = ((f32, f32), (f32, f32), f32);
 
@@ -144,6 +166,8 @@ struct Brush<'a> {
     h: f32,
     /// Pixels per unit.
     k: f32,
+    /// How much of something round shows at each pixel, if not all.
+    open: Option<&'a [u8]>,
 }
 
 impl Brush<'_> {
@@ -212,8 +236,12 @@ impl Brush<'_> {
             let dy = row as f32 + 0.5 - y;
             let line = &mut data[(row * w + across.start) * 4..(row * w + across.end) * 4];
             for (pixel, column) in line.chunks_exact_mut(4).zip(across.clone()) {
+                let open = self.open.map_or(255, |open| open[row * w + column]);
+                if open == 0 {
+                    continue;
+                }
                 let dx = column as f32 + 0.5 - x;
-                let a = alpha(dx * dx + dy * dy) * 255.0;
+                let a = alpha(dx * dx + dy * dy) * open as f32;
                 if a >= 0.5 {
                     over(pixel, [(c.r * a + 0.5) as u8, (c.g * a + 0.5) as u8, (c.b * a + 0.5) as u8, (a + 0.5) as u8]);
                 }
@@ -255,7 +283,7 @@ impl Brush<'_> {
         self.orb(w * 0.3, h * 0.25, 60.0, Rgba::hex(0xFFF3F8).alpha(0.95), 420.0, Rgba::hex(0xFFD9EC).alpha(0.30));
         self.hills(h * 0.74, 34.0, 900.0, 3, Rgba::hex(0x3A2450).alpha(0.9));
         self.hills(h * 0.86, 26.0, 640.0, 5, Rgba::hex(0x25183A));
-        self.cherry(Rgba::hex(0x1C1020), [0xB8587F, 0xE88BAE, 0xFFC4DA], 0xA83F68);
+        self.branches(Rgba::hex(0x1C1020));
     }
 
     fn spring_day(&mut self) {
@@ -264,16 +292,14 @@ impl Brush<'_> {
         self.light(w * 0.3, h * 0.2, 460.0, Rgba::hex(0xFFFFFF).alpha(0.8));
         self.hills(h * 0.74, 34.0, 900.0, 3, Rgba::hex(0xBFE0C0).alpha(0.8));
         self.hills(h * 0.87, 26.0, 640.0, 5, Rgba::hex(0x93CC93));
-        self.cherry(Rgba::hex(0x7A5548), [0xF08DB0, 0xF9B4CB, 0xFFE0EA], 0xD9597F);
+        self.branches(Rgba::hex(0x7A5548));
     }
 
-    /// Cherry branches in bloom, from the right, the left and the top: the
-    /// blossoms in three colours, the deepest at the back, with hearts of `heart`.
-    fn cherry(&mut self, wood: Rgba, colors: [u32; 3], heart: u32) {
-        let w = self.w;
-        for (from, dir, long, thick, seed) in [((w + 10.0, 30.0), 2.92, 620.0, 11.0, 7), ((-10.0, 14.0), 0.2, 470.0, 9.0, 91), ((w * 0.56, -12.0), 0.9, 230.0, 6.0, 40)] {
-            let (mut limbs, mut tips, mut n) = (Vec::new(), Vec::new(), seed);
-            grow(&mut limbs, &mut tips, from, dir, long, thick, &mut n);
+    /// The branches of cherry trees, bare: `blossoms` are on them.
+    fn branches(&mut self, wood: Rgba) {
+        for limb in self.trees() {
+            let (mut limbs, mut n) = (Vec::new(), limb.seed);
+            grow(&mut limbs, &mut Vec::new(), limb.from, limb.dir, limb.long, limb.thick, &mut n);
             for (from, to, thick) in limbs {
                 let mut pb = PathBuilder::new();
                 pb.move_to(from.0, from.1);
@@ -283,29 +309,52 @@ impl Brush<'_> {
                     self.p.stroke_path(&path, &plain(wood), &stroke, self.scaled(), None);
                 }
             }
-            // The blossom of a layer at a tip: its number, and where it is, a little off the tip.
-            let at = |i: usize, layer: usize, (x, y): (f32, f32)| {
-                let n = (i * 3 + layer) as u32 + seed * 1000;
-                (n, x + (chance(n, 1) - 0.5) * 26.0, y + (chance(n, 2) - 0.5) * 26.0)
-            };
+        }
+    }
+
+    /// Where the branches come in: from the right, the left and the top.
+    fn trees(&self) -> [Tree; 3] {
+        let w = self.w;
+        [
+            Tree { from: (w + 10.0, 30.0), dir: 2.92, long: 620.0, thick: 11.0, seed: 7 },
+            Tree { from: (-10.0, 14.0), dir: 0.2, long: 470.0, thick: 9.0, seed: 91 },
+            Tree { from: (w * 0.56, -12.0), dir: 0.9, long: 230.0, thick: 6.0, seed: 40 },
+        ]
+    }
+
+    /// The blossoms on the branches, in three colours, the deepest at the back,
+    /// stirred by a light breeze: it runs along a branch, moves its end more
+    /// than where it comes in, and each blossom a little in its own way.
+    fn blossoms(&mut self, mode: Mode, t: f64) {
+        let (colors, heart) = match mode {
+            Mode::Dark => ([0xB8587F, 0xE88BAE, 0xFFC4DA], 0xA83F68),
+            Mode::Light => ([0xF08DB0, 0xF9B4CB, 0xFFE0EA], 0xD9597F),
+        };
+        // The breeze comes and goes.
+        let strength = 0.7 + 0.3 * swing(t, 1.3, 0.0);
+        for tree in self.trees() {
+            let (mut tips, mut n) = (Vec::new(), tree.seed);
+            grow(&mut Vec::new(), &mut tips, tree.from, tree.dir, tree.long, tree.thick, &mut n);
             for (layer, c) in colors.into_iter().enumerate() {
-                let mut pb = PathBuilder::new();
-                for (i, &tip) in tips.iter().enumerate() {
-                    let (n, x, y) = at(i, layer, tip);
-                    let (size, turn) = (6.0 + chance(n, 3) * 5.0, turned(n, 4));
+                for (i, &(x, y)) in tips.iter().enumerate() {
+                    let n = (i * 3 + layer) as u32 + tree.seed * 1000;
+                    let far = ((x - tree.from.0).hypot(y - tree.from.1) / tree.long).min(1.0);
+                    let sway = strength * (1.0 + 2.6 * far);
+                    let along = -(x + y) / 170.0;
+                    let own = 5.0 + 3.0 * chance(n, 5);
+                    let x = x + (chance(n, 1) - 0.5) * 26.0 + sway * swing(t, 4.5, along) + 0.8 * swing(t, own, turned(n, 6));
+                    let y = y + (chance(n, 2) - 0.5) * 26.0 + 0.4 * sway * swing(t, 4.5, along + 1.2) + 0.6 * swing(t, own, turned(n, 7));
+                    let (size, turn) = (6.0 + chance(n, 3) * 5.0, turned(n, 4) + 0.12 * swing(t, own, turned(n, 8)));
                     for petal in 0..5 {
                         let a = turn + petal as f32 * TAU as f32 / 5.0;
-                        pb.push_circle(x + a.cos() * size * 0.55, y + a.sin() * size * 0.55, size * 0.48);
+                        self.disc(x + a.cos() * size * 0.55, y + a.sin() * size * 0.55, size * 0.48, Rgba::hex(c));
+                    }
+                    // Of those in front, the heart shows.
+                    if layer == 2 {
+                        self.disc(x, y, 1.8, Rgba::hex(heart));
                     }
                 }
-                self.fill(pb, Rgba::hex(c));
             }
-            let mut pb = PathBuilder::new();
-            for (i, &tip) in tips.iter().enumerate() {
-                let (_, x, y) = at(i, 2, tip);
-                pb.push_circle(x, y, 1.8);
-            }
-            self.fill(pb, Rgba::hex(heart));
         }
     }
 
@@ -546,6 +595,31 @@ mod tests {
                     assert!(first.data() == at(0.0).data() && first.data() != at(2.0).data(), "{season:?} {mode:?} {size:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn blossoms_stir_a_little_where_they_show() {
+        let size = (1920.0, 400.0);
+        let bloom = |t: f64, open: Option<&[u8]>| {
+            let mut p = Pixmap::new(480, 100).unwrap();
+            stirring(Season::Spring, Mode::Dark, &mut p, size, 0.25, t, open);
+            p
+        };
+        let (first, later) = (bloom(0.0, None), bloom(3.0, None));
+        assert!(first.data() != later.data());
+        // They stay about where they are: hardly a pixel is far from one that had blossoms before.
+        let on = |p: &Pixmap, x: i32, y: i32| (0..480).contains(&x) && (0..100).contains(&y) && p.pixel(x as u32, y as u32).unwrap().alpha() > 128;
+        for (x, y) in (0..480).flat_map(|x| (0..100).map(move |y| (x, y))).filter(|&(x, y)| on(&later, x, y)) {
+            assert!((-2..=2).any(|dx| (-2..=2).any(|dy| on(&first, x + dx, y + dy))) || y < 3 || !(3..477).contains(&x), "{x} {y}");
+        }
+        // Nothing shows where nothing may.
+        let mut open = vec![255; 480 * 100];
+        open[..480 * 50].fill(0);
+        let half = bloom(0.0, Some(&open));
+        assert!(half.pixels()[..480 * 50].iter().all(|p| p.alpha() == 0) && half.pixels()[480 * 50..] == first.pixels()[480 * 50..]);
+        for season in [Season::Summer, Season::Autumn, Season::Winter] {
+            assert!(!stirs(season));
         }
     }
 

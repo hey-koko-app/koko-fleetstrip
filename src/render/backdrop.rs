@@ -4,10 +4,10 @@
 //! the scene. While only the scene moves, the pictures between the seconds need
 //! not draw them again (`Canvas::move_scene`).
 
-use super::{CORNER, Canvas, Rect, lay, passing};
+use super::{CORNER, Canvas, Rect, lay, passing, rounded};
 use crate::seasons::{Season, scene};
 use crate::theme::Mode;
-use tiny_skia::{FilterQuality, Pixmap, Transform};
+use tiny_skia::{FillRule, FilterQuality, Mask, Pixmap, Transform};
 
 /// How opaque a card is on a scene: enough for the smallest text on it to be read.
 pub(super) const GLASS: f32 = 0.75;
@@ -19,25 +19,28 @@ pub(super) struct Backdrop {
     mode: Mode,
     /// Seconds the scene has gone on.
     at: f64,
-    /// The part of the scene that stands still, and a small blurred copy of it, a pixel to a block.
+    /// The part of the scene that stands still, and a small blurred copy of it, a pixel to
+    /// a block, with what stirs on it: blurred, that needs not stir.
     sharp: Pixmap,
     frost: Pixmap,
     /// The first with the second under each of `cards`, and the layout these are of.
     ground: Pixmap,
     ground_key: String,
+    /// How much of what stirs shows at each pixel: none under a card. Empty if nothing does.
+    open: Vec<u8>,
     /// Where the cards of the current layout are.
     pub cards: Vec<Rect>,
     /// The cards and what is on them as last drawn, on nothing.
     pub front: Option<Pixmap>,
-    /// Those of the desktop left, and its ground, while another comes; and whether that one is drawn.
-    going: Option<(Pixmap, Pixmap)>,
+    /// Those of the desktop left, its ground and what is open of it, while another comes; and whether that one is drawn.
+    going: Option<(Pixmap, Pixmap, Vec<u8>)>,
     coming: bool,
 }
 
 impl Backdrop {
     /// Keeps what is on show, to take it away as the next desktop comes.
     pub fn hold(&mut self) {
-        self.going = self.front.clone().map(|front| (front, self.ground.clone()));
+        self.going = self.front.clone().map(|front| (front, self.ground.clone(), self.open.clone()));
         self.coming = false;
     }
 
@@ -69,9 +72,11 @@ impl Canvas {
     fn backdrop_of(&self, season: Season, mode: Mode) -> Option<Backdrop> {
         let mut sharp = Pixmap::new(self.pixmap.width(), self.pixmap.height())?;
         scene::still(season, mode, &mut sharp, (self.width, self.height), self.scale);
-        let frost = averaged(&sharp, self.frost_block())?;
-        let ground = sharp.clone();
-        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key: String::new(), cards: Vec::new(), front: None, going: None, coming: false })
+        let mut ground = sharp.clone();
+        scene::stirring(season, mode, &mut ground, (self.width, self.height), self.scale, 0.0, None);
+        let frost = averaged(&ground, self.frost_block())?;
+        let (ground_key, open, cards) = (String::new(), Vec::new(), Vec::new());
+        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key, open, cards, front: None, going: None, coming: false })
     }
 
     /// `FROST` in pixels.
@@ -109,6 +114,7 @@ impl Canvas {
     fn move_scene_on(&mut self) {
         let Some(b) = &self.backdrop else { return };
         self.pixmap.data_mut().copy_from_slice(b.ground.data());
+        scene::stirring(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
         scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at);
         if let Some(front) = &b.front {
             lay(&mut self.pixmap, front, (0, 1.0));
@@ -125,6 +131,13 @@ impl Canvas {
             self.pattern(*r, CORNER, &b.frost, Transform::from_scale(units, units), FilterQuality::Bilinear, 1.0);
         }
         std::mem::swap(&mut self.pixmap, &mut b.ground);
+        if scene::stirs(b.season) {
+            let Some(mut covered) = Mask::new(self.pixmap.width(), self.pixmap.height()) else { return };
+            for path in b.cards.iter().filter_map(|r| rounded(*r, CORNER)) {
+                covered.fill_path(&path, FillRule::Winding, true, self.transform());
+            }
+            b.open = covered.data().iter().map(|c| 255 - c).collect();
+        }
     }
 
     /// `slide_held` on a scene, which stays where it is as the cards of one
@@ -136,12 +149,18 @@ impl Canvas {
             self.move_scene();
             return;
         }
-        let (Some((front, ground)), Some(next)) = (&b.going, &b.front) else { return };
+        let (Some((front, ground, open)), Some(next)) = (&b.going, &b.front) else { return };
         b.coming = true;
         let (going, coming) = passing(k, way, self.pixmap.width());
         self.pixmap.data_mut().copy_from_slice(b.sharp.data());
         lay(&mut self.pixmap, ground, (0, going.1));
         lay(&mut self.pixmap, &b.ground, (0, coming.1));
+        if scene::stirs(b.season) {
+            // As open as the cards of both leave it, each as far as it is there.
+            let left = |open: u8, there: f32| 1.0 - (255 - open) as f32 / 255.0 * there;
+            let open: Vec<u8> = open.iter().zip(&b.open).map(|(&a, &z)| (255.0 * left(a, going.1) * left(z, coming.1)) as u8).collect();
+            scene::stirring(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&open));
+        }
         scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at);
         lay(&mut self.pixmap, front, going);
         lay(&mut self.pixmap, next, coming);
@@ -302,6 +321,32 @@ mod tests {
                 let (worst, middle) = (all[all.len() / 100], all[all.len() / 2]);
                 assert!(worst > 3.0 && middle > 4.5, "{season:?} {mode:?}: {worst:.1}, mostly {middle:.1}");
             }
+        }
+    }
+
+    #[test]
+    fn a_desktop_begins_to_go_and_ends_its_coming_without_a_jump() {
+        let off = |a: &Pixmap, b: &Pixmap| a.data().iter().zip(b.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        for season in Season::ALL {
+            // Large enough for the cherry branches.
+            let mut c = Canvas::scaled(1920, 400, 0.25).unwrap();
+            c.set_theme(Theme::on(Mode::Dark, true));
+            c.set_scene(Some(season), 5.0);
+            let card = |c: &mut Canvas, layout: &str, x: f32| {
+                c.begin(layout);
+                c.plain_card(Rect::new(x, 16.0, 700.0, 368.0));
+                c.lay_on_scene();
+                c.pixmap.clone()
+            };
+            let one = card(&mut c, "one", 100.0);
+            c.hold();
+            let two = card(&mut c, "two", 1000.0);
+            c.slide_held(0.0, 1);
+            assert!(off(&c.pixmap, &one) <= 2, "{season:?}: {}", off(&c.pixmap, &one));
+            c.slide_held(0.5, 1);
+            assert!(off(&c.pixmap, &one) > 20 && off(&c.pixmap, &two) > 20);
+            c.slide_held(1.0, 1);
+            assert!(off(&c.pixmap, &two) == 0, "{season:?}");
         }
     }
 

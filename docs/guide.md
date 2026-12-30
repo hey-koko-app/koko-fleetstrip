@@ -72,6 +72,13 @@ A panel is listed by its USB ID until it was first used, then by its name.
 
 Choose **Settings…** in the menu. Every change applies at once.
 
+**About**
+
+- The version of FleetStrip; select the text to copy it.
+- **Support FleetStrip…**: opens the [GitHub Sponsors
+  page](https://github.com/sponsors/zhengxwen) in your browser, to leave a tip if
+  you like. Nothing in FleetStrip depends on it.
+
 **General**
 
 - **Panel**: whether the panel is connected, its model and its serial number, in
@@ -103,9 +110,6 @@ Choose **Settings…** in the menu. Every change applies at once.
 - **Start at login**.
 - **Edit Settings File…**: opens the [settings file](#the-settings-file), where
   the machines and a few more settings are listed.
-- **Support FleetStrip…**: opens the [GitHub Sponsors
-  page](https://github.com/sponsors/zhengxwen) in your browser, to leave a tip if
-  you like. Nothing in FleetStrip depends on it.
 
 **Panel**
 

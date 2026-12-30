@@ -277,7 +277,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let background = background.unwrap_or(if matches!(mode, "local" | "live" | "square") { settings.background } else { Background::Plain });
     let season = background.season(Season::now);
     canvas.set_theme(Theme::on(appearance, season.is_some()));
-    canvas.set_scene(season, 20.0);
+    canvas.set_scene(season, 40.0);
     // Sample pictures in the default fonts, so that they come out the same on any Mac.
     canvas.set_fonts(if demo { &defaults } else { &settings.font }, lang);
     // The first picture or frame of each media widget, read now, for a panel in its pixels.

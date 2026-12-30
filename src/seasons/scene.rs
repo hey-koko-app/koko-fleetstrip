@@ -12,8 +12,8 @@ use tiny_skia::{
 };
 
 /// How fast everything moves, of the speeds given below: slowly enough that a
-/// step from one picture to the next is two pixels or so, at eight pictures a second.
-const PACE: f64 = 0.5;
+/// step from one picture to the next is a pixel or so, at eight pictures a second.
+const PACE: f64 = 0.25;
 
 /// Draws the part of the scene that stands still over all of `p`, a picture of
 /// `width` x `height` units at `scale` pixels per unit.

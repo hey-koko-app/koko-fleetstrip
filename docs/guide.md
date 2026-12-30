@@ -725,7 +725,9 @@ in the floating window, or for half an hour at most; for five minutes at most
 while another session in the same folder works, as when two replied there and
 you took up one. A session you stopped yourself (with Esc, say) does not light
 up: its row says **Stopped** in grey. A click also brings its app to the front (for an
-editor, the window with the session's folder). The settings window's
+editor, the window with the session's folder). In VS Code on a Mac it goes to the
+session's own tab, by a link of Claude Code's extension: the first time, VS Code
+asks in that window whether the extension may open it. The settings window's
 **Notifications** tab adds a notification or a sound for each reply:
 
 ```toml

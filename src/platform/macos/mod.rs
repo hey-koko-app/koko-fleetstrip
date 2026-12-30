@@ -20,7 +20,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::msg_send;
 use objc2_foundation::{NSActivityOptions, NSError, NSProcessInfo, NSString};
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -518,42 +518,127 @@ pub fn program_path(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
 }
 
+/// The process that started one.
+fn parent(pid: i32) -> Option<i32> {
+    // SAFETY: proc_bsdinfo is plain data, filled in by the call.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut c_void, size) };
+    (got == size).then_some(info.pbi_ppid as i32)
+}
+
+/// A process and those above it, from it up.
+fn chain(pid: i32) -> impl Iterator<Item = i32> {
+    std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).take(16)
+}
+
+/// The processes that one started.
+fn children(pid: i32) -> Vec<i32> {
+    let mut list = vec![0i32; 1024];
+    // SAFETY: the list is as large as the call is told, in bytes.
+    let n = unsafe { libc::proc_listchildpids(pid, list.as_mut_ptr().cast(), std::mem::size_of_val(&list[..]) as i32) };
+    list.truncate(n.max(0) as usize);
+    list
+}
+
+/// The files a process has open.
+fn open_files(pid: i32) -> Vec<String> {
+    /// What proc_pidfdinfo tells of a file: vnode_fdinfowithpath, of <sys/proc_info.h>.
+    #[repr(C)]
+    struct OpenFile {
+        /// proc_fileinfo: flags, status, offset, type and guard flags.
+        about: [u64; 3],
+        file: libc::vnode_info_path,
+    }
+    const PROC_PIDFDVNODEPATHINFO: i32 = 2;
+    let one = std::mem::size_of::<libc::proc_fdinfo>();
+    // SAFETY: asked with no room, the call says how much it wants.
+    let wanted = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    let mut list = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; wanted.max(0) as usize / one];
+    // SAFETY: the list is as large as the call is told, in bytes.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, list.as_mut_ptr().cast(), (list.len() * one) as i32) };
+    list.truncate(got.max(0) as usize / one);
+    let size = std::mem::size_of::<OpenFile>() as i32;
+    list.iter()
+        .filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32)
+        .filter_map(|f| {
+            // SAFETY: OpenFile is plain data, filled in by the call, which ends the path with a 0.
+            unsafe {
+                let mut file: OpenFile = std::mem::zeroed();
+                let got = libc::proc_pidfdinfo(pid, f.proc_fd, PROC_PIDFDVNODEPATHINFO, (&raw mut file).cast(), size);
+                (got == size).then(|| CStr::from_ptr(file.file.vip_path.as_ptr().cast()).to_string_lossy().into_owned())
+            }
+        })
+        .collect()
+}
+
 /// The app a process runs in: the bundle of the first process, from it up
 /// through its parents, that lives inside one. A helper app inside another
 /// app's bundle counts as that app.
 fn host_app(pid: i32) -> Option<PathBuf> {
-    let mut pid = pid;
-    for _ in 0..16 {
-        if pid <= 1 {
-            return None;
-        }
-        if let Some(path) = program_path(pid).map(|p| p.to_string_lossy().into_owned()) {
-            if let Some(i) = path.find(".app/") {
-                return Some(PathBuf::from(&path[..i + 4]));
-            }
-        }
-        // SAFETY: proc_bsdinfo is plain data, filled in by the call.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut c_void, size) };
-        if got != size {
-            return None;
-        }
-        pid = info.pbi_ppid as i32;
+    chain(pid).find_map(|p| {
+        let path = program_path(p)?.to_string_lossy().into_owned();
+        path.find(".app/").map(|i| PathBuf::from(&path[..i + 4]))
+    })
+}
+
+/// The number of the VS Code window that a log file of its extensions is of:
+/// they are in `logs/WHEN/windowNUMBER/exthost`.
+fn window_of_log(path: &str) -> Option<u32> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let of = parts.windows(4).find(|p| p[0] == "logs" && p[3] == "exthost")?;
+    of[2].strip_prefix("window")?.parse().ok()
+}
+
+/// The number of the VS Code window whose extensions a process runs, if it is such a process.
+fn window_of_extensions(pid: i32) -> Option<u32> {
+    open_files(pid).iter().find_map(|f| window_of_log(f))
+}
+
+/// Whether VS Code can take one of the other windows for the one asked for: it
+/// takes the first whose number only begins with that, as 21 does with 2.
+fn mistakable(window: u32, others: &[u32]) -> bool {
+    others.iter().any(|o| *o != window && o.to_string().starts_with(&window.to_string()))
+}
+
+/// Has the VS Code window, or that of an editor made from it, in which an
+/// extension runs the process `pid`, open one of that extension's links: `link`
+/// is `EXTENSION/PATH?QUERY`. The window comes to the front. Returns false if
+/// it is not known for sure which window that is.
+pub fn open_in_window(pid: i32, link: &str) -> bool {
+    /// What an editor says of itself.
+    #[derive(serde::Deserialize)]
+    struct Product {
+        #[serde(rename = "urlProtocol")]
+        scheme: String,
     }
-    None
+    let Some(app) = host_app(pid) else { return false };
+    let Some((host, window)) = chain(pid).skip(1).find_map(|p| Some((p, window_of_extensions(p)?))) else { return false };
+    let beside = parent(host).map(children).unwrap_or_default();
+    let others: Vec<u32> = beside.into_iter().filter(|p| *p != host).filter_map(window_of_extensions).collect();
+    if mistakable(window, &others) {
+        return false;
+    }
+    let product = std::fs::read(app.join("Contents/Resources/app/product.json")).ok();
+    let Some(product) = product.and_then(|p| serde_json::from_slice::<Product>(&p).ok()) else { return false };
+    open_with(app, Some(format!("{}://{link}&windowId={window}", product.scheme)));
+    true
+}
+
+/// Brings an app forward, with a folder or an address to open in it.
+fn open_with(app: PathBuf, what: Option<String>) {
+    std::thread::spawn(move || {
+        if let Err(e) = std::process::Command::new("/usr/bin/open").arg("-a").arg(&app).args(what).status() {
+            eprintln!("FleetStrip: cannot bring {} forward: {e}", app.display());
+        }
+    });
 }
 
 /// Brings the app forward that the process `pid` runs in; an editor with its window for `folder`.
 pub fn bring_forward(pid: i32, folder: Option<&str>) {
-    let Some(app) = host_app(pid) else { return };
-    let mut open = std::process::Command::new("/usr/bin/open");
-    open.arg("-a").arg(&app).args(folder);
-    std::thread::spawn(move || {
-        if let Err(e) = open.status() {
-            eprintln!("FleetStrip: cannot bring {} forward: {e}", app.display());
-        }
-    });
+    if let Some(app) = host_app(pid) {
+        open_with(app, folder.map(str::to_string));
+    }
 }
 
 /// Opens an address with the app that is for it.
@@ -653,4 +738,39 @@ pub fn ask_text(title: &str, message: &str, initial: &str, ok: &str, cancel: &st
     alert.window().setInitialFirstResponder(Some(&field));
     let answer = alert.runModal();
     (answer == NSAlertFirstButtonReturn).then(|| field.stringValue().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vs_code_window_is_known_by_the_logs_of_its_extensions() {
+        let log = |rest: &str| format!("/Users/me/Library/Application Support/Code/logs/20261226T022135/{rest}");
+        assert_eq!(window_of_log(&log("window18/exthost/exthost.log")), Some(18));
+        assert_eq!(window_of_log(&log("window2/exthost/Anthropic.claude-code/Claude VSCode.log")), Some(2));
+        for other in ["window18/renderer.log", "ptyhost.log", "windowed/exthost/exthost.log"] {
+            assert_eq!(window_of_log(&log(other)), None, "{other}");
+        }
+        assert_eq!(window_of_log("/Users/me/window3/exthost/a.log"), None);
+        assert!(mistakable(2, &[5, 21]));
+        assert!(!mistakable(21, &[2, 1, 21]));
+    }
+
+    #[test]
+    fn a_process_tells_its_files_and_its_family() {
+        let folder = std::env::temp_dir().join(format!("fleetstrip-files-{}", std::process::id())).join("logs/now/window7/exthost");
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = std::fs::File::create(folder.join("exthost.log")).unwrap();
+        let me = std::process::id() as i32;
+        assert_eq!(window_of_extensions(me), Some(7));
+        drop(log);
+        assert_eq!(window_of_extensions(me), None);
+        std::fs::remove_dir_all(folder.ancestors().nth(4).unwrap()).unwrap();
+        let above = parent(me).unwrap();
+        assert!(children(above).contains(&me));
+        assert_eq!(chain(me).take(2).collect::<Vec<_>>(), [me, above]);
+        // No such process, and the first of all.
+        assert_eq!((parent(-5), chain(1).count(), children(-5).len()), (None, 0, 0));
+    }
 }

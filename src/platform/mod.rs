@@ -80,7 +80,7 @@ pub use macos::video::{Animation, Video};
 #[cfg(target_os = "macos")]
 pub use macos::{
     ask_text, ask_to_notify, bold_menu_text, bring_forward, chinese_as, confirm, choose_media, decode_image, edit_keys, fahrenheit, fallback_faces, first_weekday, font_family, font_set, keep_awake, login_item, notify, open_address,
-    open_for_editing, play_sound, preferred_languages, program_path, screen_locked, screen_saver, set_login_item, system_dark, utc_offset, watch_screen_saver,
+    open_for_editing, open_in_window, play_sound, preferred_languages, program_path, screen_locked, screen_saver, set_login_item, system_dark, utc_offset, watch_screen_saver,
 };
 
 /// Whether there is a desktop to show windows on, as there always is but on Linux.

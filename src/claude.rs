@@ -177,10 +177,22 @@ fn sessions_dir() -> Option<PathBuf> {
 }
 
 /// Brings the app a session runs in to the front: for an editor, the window
-/// with the session's folder.
+/// with the session's folder; in VS Code on a Mac, the session itself.
 pub fn bring_forward(s: &Session) {
+    #[cfg(target_os = "macos")]
+    if s.source == Source::VsCode && link(&s.id).is_some_and(|l| crate::platform::open_in_window(s.pid, &l)) {
+        return;
+    }
     let editor = matches!(s.source, Source::VsCode | Source::JetBrains) && !s.cwd.is_empty();
     crate::platform::bring_forward(s.pid, editor.then_some(s.cwd.as_str()));
+}
+
+/// The link of Claude Code's extension for VS Code to a session: it shows the
+/// tab the session is in, or else opens one for it.
+#[cfg(target_os = "macos")]
+fn link(id: &str) -> Option<String> {
+    let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    plain.then(|| format!("anthropic.claude-code/open?session={id}"))
 }
 
 /// How long a reply stays new, in milliseconds.
@@ -576,6 +588,11 @@ mod tests {
         assert_eq!(Source::from_entrypoint("claude-vscode"), Source::VsCode);
         assert_eq!(Source::from_entrypoint("claude-desktop"), Source::Desktop);
         assert_eq!(Source::from_entrypoint("sdk-py"), Source::Other("sdk-py".into()));
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(link("9ecb08a2-e838").as_deref(), Some("anthropic.claude-code/open?session=9ecb08a2-e838"));
+            assert_eq!((link(""), link("a&prompt=b")), (None, None));
+        }
         let mut t = Tracker::at(None);
         let mut e = entry("x", "idle", 1);
         e.name = None;

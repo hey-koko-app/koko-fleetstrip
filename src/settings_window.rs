@@ -2,7 +2,7 @@
 //! window itself is in `platform`; what it does not offer, such as the list of
 //! machines, is in the settings file, which it opens.
 
-use crate::config::{Appearance, FontSettings, Language, Orientation, ReplySettings, WindowKind};
+use crate::config::{Appearance, Background, FontSettings, Language, Orientation, ReplySettings, WindowKind};
 use crate::i18n::{Lang, Strings};
 
 /// Where to leave a tip for FleetStrip. Nothing in it depends on one.
@@ -13,6 +13,7 @@ pub const SPONSOR: &str = "https://github.com/sponsors/zhengxwen";
 pub enum Change {
     Language(Language),
     Appearance(Appearance),
+    Background(Background),
     /// The font for one of the scripts, by its family name; None to ask for one not listed.
     Font(Script, Option<String>),
     StartAtLogin(bool),
@@ -194,6 +195,12 @@ const LATIN_FONTS: [&str; 6] = ["Segoe UI Variable", "Segoe UI", "Bahnschrift", 
 #[cfg(target_os = "macos")]
 const LATIN_FONTS: [&str; 5] = ["SF Pro Rounded", "New York", "Avenir Next", "Helvetica Neue", "SF Mono"];
 
+/// The backgrounds offered: none, the season it is, and each season.
+pub fn backgrounds(t: &Strings) -> Vec<(Background, String)> {
+    let all = [Background::Plain, Background::Auto].into_iter().chain(Background::SEASONS);
+    all.map(|b| (b, (t.background_name)(b).to_string())).collect()
+}
+
 /// The brightness slider's steps, in percent.
 pub const BRIGHTNESS_STEP: u32 = 5;
 
@@ -272,6 +279,7 @@ pub fn status() -> crate::engine::Status {
         brightness: 90,
         language: Language::ZhHans,
         appearance: Appearance::Dark,
+        background: Background::Plain,
         font: Default::default(),
         lang: Lang::ZhHans,
         window: WindowSettings { show: WindowKind::Strip, ..Default::default() },

@@ -7,3 +7,6 @@ pub fn edit_keys() {}
 pub fn keep_awake() -> Option<Box<dyn std::any::Any>> {
     None
 }
+
+/// A screen saver is asked after when it matters (`screen_saver`).
+pub fn watch_screen_saver() {}

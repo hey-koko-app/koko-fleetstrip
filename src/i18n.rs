@@ -9,7 +9,7 @@ mod ja;
 mod ko;
 
 use crate::claude::Source;
-use crate::config::TemperatureUnit;
+use crate::config::{Background, TemperatureUnit};
 use crate::feeds::weather::Sky;
 use crate::layout::{Board, Fit, Kind, Preset, Speed};
 use crate::lunar::{Festival, LunarDate};
@@ -400,6 +400,9 @@ pub struct Strings {
     /// The tool tip on the floating window's resize button, given the sizes it offers.
     pub window_resize_tip: fn(&[u32]) -> String,
     pub appearance: &'static str,
+    /// What is behind the cards, and its choices.
+    pub background: &'static str,
+    pub background_name: fn(Background) -> &'static str,
     pub language: &'static str,
     /// The two fonts, for the language's own script (in English, for Chinese)
     /// and for letters; the choice of one not listed, and a dialog for it.
@@ -1012,6 +1015,15 @@ pub static EN: Strings = Strings {
     window_opacity: "Opacity",
     window_resize_tip: |sizes| format!("Drag or click to resize: {}", percents(sizes)),
     appearance: "Appearance",
+    background: "Background",
+    background_name: |b| match b {
+        Background::Plain => "None",
+        Background::Auto => "Match the Season",
+        Background::Spring => "Spring",
+        Background::Summer => "Summer",
+        Background::Autumn => "Autumn",
+        Background::Winter => "Winter",
+    },
     language: "Language",
     font_own_title: "Font for Chinese",
     font_latin_title: "Font for letters & digits",
@@ -1537,6 +1549,15 @@ pub static ZH_HANS: Strings = Strings {
     window_opacity: "不透明度",
     window_resize_tip: |sizes| format!("拖动或点按调整大小：{}", percents(sizes)),
     appearance: "外观",
+    background: "背景",
+    background_name: |b| match b {
+        Background::Plain => "无",
+        Background::Auto => "随季节",
+        Background::Spring => "春",
+        Background::Summer => "夏",
+        Background::Autumn => "秋",
+        Background::Winter => "冬",
+    },
     language: "语言",
     font_own_title: "中文字体",
     font_latin_title: "字母和数字的字体",
@@ -2056,6 +2077,15 @@ pub static ZH_HANT: Strings = Strings {
     window_opacity: "不透明度",
     window_resize_tip: |sizes| format!("拖移或按一下以調整大小：{}", percents(sizes)),
     appearance: "外觀",
+    background: "背景",
+    background_name: |b| match b {
+        Background::Plain => "無",
+        Background::Auto => "隨季節",
+        Background::Spring => "春",
+        Background::Summer => "夏",
+        Background::Autumn => "秋",
+        Background::Winter => "冬",
+    },
     language: "語言",
     font_own_title: "中文字型",
     font_latin_title: "字母和數字的字型",

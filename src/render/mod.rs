@@ -1,5 +1,6 @@
 //! Drawing primitives on a CPU pixmap. Coordinates have their origin at the top left.
 
+mod backdrop;
 pub mod text;
 
 use crate::config::FontSettings;
@@ -7,6 +8,7 @@ use crate::i18n::Lang;
 use crate::layout::Fit;
 use crate::theme::{DARK, Rgba, Theme};
 use crate::metrics::History;
+use backdrop::{Backdrop, GLASS};
 pub use text::Weight;
 use text::Fonts;
 use tiny_skia::{
@@ -213,6 +215,45 @@ fn blurred(image: &Pixmap, veil: Rgba) -> Option<Pixmap> {
     Some(out)
 }
 
+/// How a picture that goes and the one that comes stand `k` of the way, from 0
+/// to 1, on a picture `width` pixels wide: how far each is moved across, and
+/// how opaque it is.
+fn passing(k: f32, way: i32, width: u32) -> ((i32, f32), (i32, f32)) {
+    let k = k.max(0.0);
+    let travel = width as f32 / 4.0 * if way < 0 { -1.0 } else { 1.0 };
+    // Little of either half way: the two pictures hardly show through each other.
+    let going = (1.0 - k / 0.55).clamp(0.0, 1.0);
+    let coming = ((k - 0.45) / 0.55).clamp(0.0, 1.0);
+    (((-travel * k).round() as i32, going), ((travel * (1.0 - k)).round() as i32, coming))
+}
+
+/// Lays `top` on `picture`, of the same size, moved `x` pixels across, as
+/// opaque as given. Whole pixels need none of what tiny-skia can do, and this
+/// takes a tenth of its time, which counts for pictures that move.
+fn lay(picture: &mut Pixmap, top: &Pixmap, (x, opacity): (i32, f32)) {
+    let opacity = (opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
+    let width = picture.width() as usize;
+    let moved = x.unsigned_abs() as usize;
+    if opacity == 0 || moved >= width || (top.width(), top.height()) != (picture.width(), picture.height()) {
+        return;
+    }
+    // Where the part of a row that stays on the picture begins, on it and on `top`.
+    let (to, from, long) = if x < 0 { (0, moved * 4, (width - moved) * 4) } else { (moved * 4, 0, (width - moved) * 4) };
+    for (below, above) in picture.data_mut().chunks_exact_mut(width * 4).zip(top.data().chunks_exact(width * 4)) {
+        let (below, above) = (&mut below[to..to + long], &above[from..from + long]);
+        if opacity == 256 {
+            for (b, a) in below.chunks_exact_mut(4).zip(above.chunks_exact(4)) {
+                over(b, [a[0], a[1], a[2], a[3]]);
+            }
+        } else {
+            for (b, a) in below.chunks_exact_mut(4).zip(above.chunks_exact(4)) {
+                let part = |c: u8| (c as u32 * opacity >> 8) as u8;
+                over(b, [part(a[0]), part(a[1]), part(a[2]), part(a[3])]);
+            }
+        }
+    }
+}
+
 /// Puts a premultiplied colour over a pixel.
 #[inline(always)]
 pub(crate) fn over(pixel: &mut [u8], c: [u8; 4]) {
@@ -223,6 +264,9 @@ pub(crate) fn over(pixel: &mut [u8], c: [u8; 4]) {
         pixel[i] = c[i].saturating_add(((x + (x >> 8)) >> 8) as u8);
     }
 }
+
+/// The radius of a card's corners.
+const CORNER: f32 = 22.0;
 
 pub struct Canvas {
     pub pixmap: Pixmap,
@@ -250,6 +294,9 @@ pub struct Canvas {
     in_layer: bool,
     /// Whether something drawn is on its way and wants the next picture soon.
     moving: bool,
+    /// The season behind the cards, if there is one: the cards and what is on
+    /// them are then drawn on nothing, and laid on it by `lay_on_scene`.
+    backdrop: Option<Box<Backdrop>>,
 }
 
 impl Canvas {
@@ -293,6 +340,7 @@ impl Canvas {
             origin: (0.0, 0.0),
             in_layer: false,
             moving: false,
+            backdrop: None,
         })
     }
 
@@ -355,7 +403,13 @@ impl Canvas {
             return;
         }
         self.reuse_base = false;
-        self.background();
+        match &mut self.backdrop {
+            Some(b) => {
+                self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+                b.cards.clear();
+            }
+            None => self.background(),
+        }
         let base = self.base.get_or_insert_with(|| self.pixmap.clone());
         base.data_mut().copy_from_slice(self.pixmap.data());
         self.base_key = layout;
@@ -363,18 +417,27 @@ impl Canvas {
 
     /// Keeps the picture as it is now, to take it away as the next one comes.
     pub fn hold(&mut self) {
-        self.held = Some(self.pixmap.clone());
         self.incoming = None;
+        self.held = match &mut self.backdrop {
+            Some(b) => {
+                b.hold();
+                None
+            }
+            None => Some(self.pixmap.clone()),
+        };
     }
 
     /// Lets go of a held picture, and of the new one kept.
     pub fn drop_held(&mut self) {
         (self.held, self.incoming) = (None, None);
+        if let Some(b) = &mut self.backdrop {
+            b.drop_held();
+        }
     }
 
     /// Whether a held picture is going while a new one, already drawn once, comes.
     pub fn sliding(&self) -> bool {
-        self.held.is_some() && self.incoming.is_some()
+        self.backdrop.as_ref().map_or(self.held.is_some() && self.incoming.is_some(), |b| b.sliding())
     }
 
     /// Takes the held picture away as the new one comes, `k` of the way from 0
@@ -385,8 +448,12 @@ impl Canvas {
     /// at the panel's few pictures a second, as a whole width sliding by
     /// would not. The new picture is the one drawn when this is first called,
     /// kept, so that later steps need not draw it again. At 1, lets both go
-    /// and leaves the new one.
+    /// and leaves the new one. A season behind the cards stays where it is.
     pub fn slide_held(&mut self, k: f32, way: i32) {
+        if self.backdrop.is_some() {
+            self.slide_on_scene(k, way);
+            return;
+        }
         let same = |p: &Pixmap| p.width() == self.pixmap.width() && p.height() == self.pixmap.height();
         if self.held.as_ref().is_none_or(|h| !same(h)) {
             (self.held, self.incoming) = (None, None);
@@ -400,21 +467,10 @@ impl Canvas {
             self.pixmap.data_mut().copy_from_slice(incoming.data());
             return;
         }
-        let k = k.max(0.0);
-        let travel = self.pixmap.width() as f32 / 4.0 * if way < 0 { -1.0 } else { 1.0 };
-        // Little of either half way: the two pictures hardly show through each other.
-        let going = (1.0 - k / 0.55).clamp(0.0, 1.0);
-        let coming = ((k - 0.45) / 0.55).clamp(0.0, 1.0);
+        let (going, coming) = passing(k, way, self.pixmap.width());
         self.background();
-        let mut paint = PixmapPaint { quality: FilterQuality::Nearest, ..Default::default() };
-        if going > 0.0 {
-            paint.opacity = going;
-            self.pixmap.draw_pixmap((-travel * k).round() as i32, 0, held.as_ref(), &paint, Transform::identity(), None);
-        }
-        if coming > 0.0 {
-            paint.opacity = coming;
-            self.pixmap.draw_pixmap((travel * (1.0 - k)).round() as i32, 0, incoming.as_ref(), &paint, Transform::identity(), None);
-        }
+        lay(&mut self.pixmap, &held, going);
+        lay(&mut self.pixmap, &incoming, coming);
         (self.held, self.incoming) = (Some(held), Some(incoming));
     }
 
@@ -422,6 +478,9 @@ impl Canvas {
     pub fn end_layout(&mut self) {
         self.base_key.clear();
         self.reuse_base = false;
+        if let Some(b) = &mut self.backdrop {
+            b.front = None;
+        }
     }
 
     fn keep_in_base(&mut self, r: Rect) {
@@ -587,6 +646,10 @@ impl Canvas {
     }
 
     pub fn card(&mut self, r: Rect, border: Rgba, line_width: f32) {
+        if let (Some(b), false) = (&mut self.backdrop, self.reuse_base) {
+            // Also one on a layer, on its way to where it is drawn.
+            b.cards.push(r);
+        }
         if self.in_layer {
             self.draw_card(r, border, line_width);
             return;
@@ -599,7 +662,9 @@ impl Canvas {
     }
 
     fn draw_card(&mut self, r: Rect, border: Rgba, line_width: f32) {
-        if let (Some(path), Some(shader)) = (rounded(r, 22.0), vertical(r.y, r.max_y(), self.theme.card_top, self.theme.card_bottom)) {
+        let opaque = if self.backdrop.is_some() { GLASS } else { 1.0 };
+        let (top, bottom) = (self.theme.card_top.alpha(opaque), self.theme.card_bottom.alpha(opaque));
+        if let (Some(path), Some(shader)) = (rounded(r, CORNER), vertical(r.y, r.max_y(), top, bottom)) {
             self.pixmap.fill_path(&path, &shaded(shader), FillRule::Winding, self.transform(), None);
         }
         if let Some(path) = rounded(r.inset(line_width / 2.0, line_width / 2.0), 21.0) {
@@ -940,6 +1005,28 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_are_laid_as_tiny_skia_would() {
+        let mut top = Pixmap::new(40, 10).unwrap();
+        let shade = LinearGradient::new(
+            Point::from_xy(0.0, 0.0),
+            Point::from_xy(40.0, 0.0),
+            vec![GradientStop::new(0.0, Rgba::hex(0xFF8020).alpha(0.0).color()), GradientStop::new(1.0, Rgba::hex(0x2080FF).color())],
+            SpreadMode::Pad,
+            Transform::identity(),
+        );
+        top.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, 40.0, 10.0).unwrap(), &shaded(shade.unwrap()), Transform::identity(), None);
+        for (x, opacity) in [(0, 1.0), (0, 0.3), (7, 1.0), (-7, 0.6), (40, 1.0), (-90, 1.0), (3, 0.0)] {
+            let mut ours = Pixmap::new(40, 10).unwrap();
+            ours.fill(tiny_skia::Color::from_rgba8(30, 200, 90, 255));
+            let mut theirs = ours.clone();
+            lay(&mut ours, &top, (x, opacity));
+            theirs.draw_pixmap(x, 0, top.as_ref(), &PixmapPaint { opacity, ..Default::default() }, Transform::identity(), None);
+            let off = ours.data().iter().zip(theirs.data()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(off.unwrap() <= 2, "{x} {opacity}: {off:?}");
+        }
+    }
 
     #[test]
     fn a_desktop_comes_in_as_the_one_before_goes() {

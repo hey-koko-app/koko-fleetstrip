@@ -4,6 +4,7 @@
 //! fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square]
 //!                             [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N]
 //!                             [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT]
+//!                             [--background none|auto|spring|summer|autumn|winter]
 //! fleetstrip snapshot OUT.png widget KIND|all [--size COLSxROWS] [--lang …] [--appearance …] [--scale N]
 //! ```
 //!
@@ -18,7 +19,9 @@
 //! it is drawn for a panel mounted on its end, before it is turned to be sent.
 //! `--panel` draws the picture of a panel of that many pixels, such as
 //! 1280x480, with the layout it has or is fitted for it.
-//! `--edit` adds what the layout editor shows. Language, appearance and
+//! `--background` has a season behind the cards, as it is a while after it
+//! came on; left out, "local", "live" and "square" have what the settings file
+//! says, and the others none. `--edit` adds what the layout editor shows. Language, appearance and
 //! orientation default to the settings file.
 //!
 //! "widget" draws one widget alone, with the sample data, on a picture just
@@ -26,7 +29,7 @@
 //! "claude-usage"), at `--size` or the size the README shows it at. "all"
 //! draws every widget, each to OUT.png with `{}` in it standing for the name.
 
-use crate::config::{Appearance, FontSettings, Language, Orientation, Store};
+use crate::config::{Appearance, Background, FontSettings, Language, Orientation, Store};
 use crate::feeds::stocks::{self, Quote};
 use crate::feeds::air::{self, Air};
 use crate::feeds::weather::{self, Day, Forecast, Hour, Report, Sky, Sun};
@@ -37,6 +40,7 @@ use crate::metrics::{CoreGroup, CoreKind, History, LocalSnapshot, Sampler};
 use crate::platform;
 use crate::render::Canvas;
 use crate::screens::{EditView, Hover};
+use crate::seasons::Season;
 use crate::theme::{Mode, Theme};
 use crate::timefmt::LocalTime;
 use crate::widgets::Data;
@@ -45,11 +49,12 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--size COLSxROWS]";
+    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--background none|auto|spring|summer|autumn|winter] [--size COLSxROWS]";
     let settings = Store::open().current;
     let (mut language, mut appearance) = (settings.language, settings.appearance);
     let mut scale = 1.0f32;
     let mut vertical = settings.display.orientation == Orientation::Vertical;
+    let mut background: Option<Background> = None;
     let mut edit = false;
     let mut desktop_name: Option<String> = None;
     let mut size: Option<[u8; 2]> = None;
@@ -74,6 +79,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     Some("dark") => Appearance::Dark,
                     _ => return Err(usage.into()),
                 }
+            }
+            "--background" => {
+                background = Some(match it.next().map(String::as_str) {
+                    Some("none") => Background::Plain,
+                    Some("auto") => Background::Auto,
+                    Some("spring") => Background::Spring,
+                    Some("summer") => Background::Summer,
+                    Some("autumn") => Background::Autumn,
+                    Some("winter") => Background::Winter,
+                    _ => return Err(usage.into()),
+                });
             }
             "--vertical" => vertical = true,
             "--edit" => edit = true,
@@ -258,7 +274,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some(pixels) => Canvas::sized((w, h), pixels)?,
         None => Canvas::scaled(w, h, scale)?,
     };
-    canvas.set_theme(Theme::get(appearance));
+    let background = background.unwrap_or(if matches!(mode, "local" | "live" | "square") { settings.background } else { Background::Plain });
+    let season = background.season(Season::now);
+    canvas.set_theme(Theme::on(appearance, season.is_some()));
+    canvas.set_scene(season, 20.0);
     // Sample pictures in the default fonts, so that they come out the same on any Mac.
     canvas.set_fonts(if demo { &defaults } else { &settings.font }, lang);
     // The first picture or frame of each media widget, read now, for a panel in its pixels.
@@ -319,6 +338,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if let Some(v) = &view {
             screens::overlay(c, v, &v.rects());
         }
+        c.lay_on_scene();
     };
     let t = Instant::now();
     frame(&mut canvas);
@@ -327,6 +347,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let t = Instant::now();
     frame(&mut canvas);
     let cached = t.elapsed();
+    if season.is_some() {
+        let t = Instant::now();
+        canvas.move_scene();
+        println!("the scene alone moved on: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    }
     canvas.pixmap.save_png(out).map_err(|e| format!("{out}: {e}"))?;
     let t = Instant::now();
     let (rgba, w, h) = output::orient(&canvas.pixmap, false, false, canvas.pixmap.height());

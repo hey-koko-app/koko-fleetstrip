@@ -41,6 +41,7 @@ use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RRF_
 use windows_sys::Win32::System::RemoteDesktop::{WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENSAVERRUNNING, SystemParametersInfoW};
 
 /// `s` as Windows takes text: UTF-16 with a 0 at its end.
 pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -238,6 +239,14 @@ pub fn screen_locked() -> bool {
         WTSFreeMemory(info.cast());
         locked
     }
+}
+
+/// Whether a screen saver runs.
+pub fn screen_saver() -> bool {
+    let mut on = 0i32;
+    // SAFETY: writes one BOOL, for which there is room.
+    let told = unsafe { SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, (&raw mut on).cast(), 0) };
+    told != 0 && on != 0
 }
 
 /// 100 ns steps from 1601, which Windows counts time in, to 1970.

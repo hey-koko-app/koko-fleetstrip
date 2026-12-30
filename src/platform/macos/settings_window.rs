@@ -3,11 +3,11 @@
 //! settings while it is open, and is made again in another language, or when
 //! a desktop is added or removed.
 
-use crate::config::{Appearance, BRIGHTNESS_MIN, FontSettings, Language, Orientation, ReplySettings, RotationSettings, WindowKind, WindowSettings};
+use crate::config::{Appearance, BRIGHTNESS_MIN, Background, FontSettings, Language, Orientation, ReplySettings, RotationSettings, WindowKind, WindowSettings};
 use crate::engine::{self, Status};
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, snap};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -654,6 +654,7 @@ struct Contents {
     general: Retained<NSGridView>,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
+    background: Choice<Background>,
     latin: Choice<Option<String>>,
     /// The font for the language's own script.
     own: Choice<Option<String>>,
@@ -695,6 +696,11 @@ impl Contents {
         let appearances = [(Appearance::Auto, t.match_system), (Appearance::Light, t.light), (Appearance::Dark, t.dark)];
         let appearance = make.choice(appearances.map(|(a, title)| Some((a, item(title), true))).to_vec(), Change::Appearance);
         general.row(&(t.field)(t.appearance), &appearance.button);
+        // A line before the seasons one by one.
+        let mut offered: Vec<_> = backgrounds(t).into_iter().map(|(b, title)| Some((b, title, true))).collect();
+        offered.insert(offered.len() - Background::SEASONS.len(), None);
+        let background = make.choice(offered, Change::Background);
+        general.row(&(t.field)(t.background), &background.button);
         // The font for letters and digits first: every language's text has them.
         let latin = make.choice(font_items(t, Script::Latin, &font_as_offered(t, Script::Latin, &s.font)), |f| Change::Font(Script::Latin, f));
         general.row(&(t.field)(t.font_latin_title), &latin.button);
@@ -792,6 +798,7 @@ impl Contents {
             general: general_form,
             language,
             appearance,
+            background,
             latin,
             own,
             login,
@@ -822,6 +829,7 @@ impl Contents {
         }
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
+        self.background.select(&s.background);
         for (script, choice) in [(Script::Latin, &self.latin), (Script::of(self.lang), &self.own)] {
             let font = font_as_offered(t, script, &s.font);
             if !choice.select(&Some(font.clone())) {

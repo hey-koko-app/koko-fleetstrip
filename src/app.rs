@@ -705,6 +705,7 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
                 }
                 tray = b.build().ok();
                 platform::edit_keys();
+                platform::watch_screen_saver();
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
                 if let (Some(eng), Some(ed)) = (&engine, editing.as_mut()) {
@@ -1181,6 +1182,7 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
     match change {
         Change::Language(l) => eng.set_language(l),
         Change::Appearance(a) => eng.set_appearance(a),
+        Change::Background(b) => eng.set_background(b),
         Change::Font(script, family) => {
             let t = s.lang.strings();
             let mut font = s.font.clone();

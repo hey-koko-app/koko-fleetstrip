@@ -2,7 +2,7 @@
 
 use super::{Strings, hours_ahead, name_in, percents, short_count, split};
 use crate::claude::Source;
-use crate::config::TemperatureUnit;
+use crate::config::{Background, TemperatureUnit};
 use crate::feeds::weather::Sky;
 use crate::layout::{Board, Fit, Kind, Preset, Speed};
 use crate::lunar::Festival;
@@ -372,6 +372,15 @@ pub static JA: Strings = Strings {
     window_opacity: "不透明度",
     window_resize_tip: |sizes| format!("ドラッグまたはクリックでサイズを変更: {}", percents(sizes)),
     appearance: "外観モード",
+    background: "背景",
+    background_name: |b| match b {
+        Background::Plain => "なし",
+        Background::Auto => "季節に合わせる",
+        Background::Spring => "春",
+        Background::Summer => "夏",
+        Background::Autumn => "秋",
+        Background::Winter => "冬",
+    },
     language: "言語",
     font_own_title: "日本語のフォント",
     font_latin_title: "英数字のフォント",

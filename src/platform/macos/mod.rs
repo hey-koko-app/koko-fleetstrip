@@ -22,6 +22,7 @@ use objc2::msg_send;
 use objc2_foundation::{NSActivityOptions, NSError, NSProcessInfo, NSString};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
@@ -291,6 +292,45 @@ pub fn screen_locked() -> bool {
     };
     let flag = |key| cf::to_f64(cf::get(session.ptr(), key));
     flag("CGSSessionScreenIsLocked") == Some(1.0) || flag("kCGSSessionOnConsoleKey") == Some(0.0)
+}
+
+/// Whether a screen saver runs, as `watch_screen_saver` last heard.
+static SCREEN_SAVER: AtomicBool = AtomicBool::new(false);
+
+/// Whether a screen saver runs, also while the screen sleeps under it.
+pub fn screen_saver() -> bool {
+    SCREEN_SAVER.load(Ordering::Relaxed)
+}
+
+/// Listens for screen savers that start and stop, which macOS tells every app.
+/// To be called once, on the main thread, whose run loop hears of them.
+pub fn watch_screen_saver() {
+    use core_foundation_sys::dictionary::CFDictionaryRef;
+    use core_foundation_sys::notification_center::{
+        CFNotificationCallback, CFNotificationCenterAddObserver, CFNotificationCenterGetDistributedCenter, CFNotificationCenterRef, CFNotificationName,
+        CFNotificationSuspensionBehaviorDeliverImmediately,
+    };
+    extern "C" fn started(_: CFNotificationCenterRef, _: *mut c_void, _: CFNotificationName, _: *const c_void, _: CFDictionaryRef) {
+        SCREEN_SAVER.store(true, Ordering::Relaxed);
+    }
+    extern "C" fn stopped(_: CFNotificationCenterRef, _: *mut c_void, _: CFNotificationName, _: *const c_void, _: CFDictionaryRef) {
+        SCREEN_SAVER.store(false, Ordering::Relaxed);
+    }
+    let told: [(&str, CFNotificationCallback); 2] = [("com.apple.screensaver.didstart", started), ("com.apple.screensaver.didstop", stopped)];
+    for (name, heard) in told {
+        let name = cf::string(name);
+        // SAFETY: the name is a valid string, which the center keeps; the callbacks live as long as the program.
+        unsafe {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDistributedCenter(),
+                std::ptr::null(),
+                heard,
+                name.ptr() as CFStringRef,
+                std::ptr::null(),
+                CFNotificationSuspensionBehaviorDeliverImmediately,
+            );
+        }
+    }
 }
 
 /// Whether temperatures are shown in Fahrenheit: as chosen in Language & Region,

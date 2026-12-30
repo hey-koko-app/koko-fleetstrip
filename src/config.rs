@@ -13,6 +13,7 @@ use crate::desktop::{self, Desktop};
 use crate::i18n::Lang;
 use crate::layout::{Layouts, Preset};
 use crate::platform;
+use crate::seasons::Season;
 use crate::theme::Mode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -49,11 +50,44 @@ pub enum Appearance {
     Dark,
 }
 
+/// What is behind the cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    /// Nothing but the theme's own colour.
+    #[default]
+    #[serde(rename = "none")]
+    Plain,
+    /// The scene of the season it is.
+    Auto,
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl Background {
+    pub const SEASONS: [Background; 4] = [Background::Spring, Background::Summer, Background::Autumn, Background::Winter];
+
+    /// The season whose scene shows, if any, with `now` the one it is.
+    pub fn season(self, now: impl FnOnce() -> Season) -> Option<Season> {
+        match self {
+            Background::Plain => None,
+            Background::Auto => Some(now()),
+            Background::Spring => Some(Season::Spring),
+            Background::Summer => Some(Season::Summer),
+            Background::Autumn => Some(Season::Autumn),
+            Background::Winter => Some(Season::Winter),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub language: Language,
     pub appearance: Appearance,
+    pub background: Background,
     pub font: FontSettings,
     pub rotation: RotationSettings,
     /// The desktop chosen, by name; the first when none has this name.
@@ -613,6 +647,7 @@ const HEADER: &str = "\
 #
 # language    auto (match the system), en, zh-Hans, zh-Hant, ja, ko
 # appearance  auto (match the system; on Linux without a desktop, dark), light, dark
+# background  what is behind the cards: none, spring, summer, autumn, winter, or auto for the season it is
 # current_desktop  the desktop shown, by name: chosen in the menu, by swiping on the floating window,
 #             or with the command fleetstrip desktop
 #
@@ -919,6 +954,7 @@ mod tests {
         let s = Settings {
             language: Language::ZhHans,
             appearance: Appearance::Dark,
+            background: Background::Auto,
             font: FontSettings { chinese: "Songti SC".into(), latin: "New York".into(), japanese: "Klee".into(), ..Default::default() },
             rotation: RotationSettings { minutes: 10 },
             display: DisplaySettings { orientation: Orientation::Vertical, rotate_180: true, ..Default::default() },
@@ -951,7 +987,7 @@ panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (
         };
         let text = render(&s).unwrap();
         assert!(text.contains("language = \"zh-Hans\""));
-        assert!(text.contains("appearance = \"dark\""));
+        assert!(text.contains("appearance = \"dark\"\nbackground = \"auto\"\n"), "{text}");
         assert!(text.contains("[[machines]]"));
         assert!(text.contains("show = \"square\""));
         assert!(text.contains("orientation = \"vertical\""));
@@ -1060,6 +1096,7 @@ panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (
         assert_eq!(s.display.orientation, Orientation::Horizontal);
         assert_eq!(s.language, Language::Auto);
         assert_eq!(s.appearance, Appearance::Auto);
+        assert_eq!(s.background, Background::Plain);
         assert_eq!(s.display.output_height(), 400);
         assert_eq!(s.display.brightness(), 90);
     }
@@ -1125,6 +1162,16 @@ panels: vec![PanelSettings { id: "0416:5302".into(), name: "LCD".into(), size: (
         assert_eq!(Appearance::Light.resolve(|| panic!("not asked")), Mode::Light);
         assert_eq!(Appearance::Auto.resolve(|| true), Mode::Dark);
         assert_eq!(Appearance::Auto.resolve(|| false), Mode::Light);
+    }
+
+    #[test]
+    fn backgrounds_name_a_season_and_only_auto_asks_which_it_is() {
+        let of = |word: &str| toml::from_str::<Settings>(&format!("background = \"{word}\"\n")).unwrap().background;
+        assert_eq!(of("none").season(|| panic!("not asked")), None);
+        for (word, season) in ["spring", "summer", "autumn", "winter"].into_iter().zip(Season::ALL) {
+            assert_eq!(of(word).season(|| panic!("not asked")), Some(season));
+        }
+        assert_eq!(of("auto").season(|| Season::Autumn), Some(Season::Autumn));
     }
 
     #[test]

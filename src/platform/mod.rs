@@ -80,7 +80,7 @@ pub use macos::video::{Animation, Video};
 #[cfg(target_os = "macos")]
 pub use macos::{
     ask_text, ask_to_notify, bold_menu_text, bring_forward, chinese_as, confirm, choose_media, decode_image, edit_keys, fahrenheit, fallback_faces, first_weekday, font_family, font_set, keep_awake, login_item, notify, open_address,
-    open_for_editing, play_sound, preferred_languages, program_path, screen_locked, set_login_item, system_dark, utc_offset,
+    open_for_editing, play_sound, preferred_languages, program_path, screen_locked, screen_saver, set_login_item, system_dark, utc_offset, watch_screen_saver,
 };
 
 /// Whether there is a desktop to show windows on, as there always is but on Linux.
@@ -99,7 +99,7 @@ mod previews;
 mod other;
 #[cfg(not(target_os = "macos"))]
 pub use other::{
-    edit_keys, keep_awake,
+    edit_keys, keep_awake, watch_screen_saver,
 };
 
 #[cfg(target_os = "linux")]
@@ -107,7 +107,7 @@ pub mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{
     DesktopShortcuts, FloatingWindow, GalleryWindow, HidDevice, SettingsWindow, Video, ask_text, ask_to_notify, bring_forward, chinese_as, choose_media, confirm, decode_image, fahrenheit, fallback_faces, first_weekday, font_family, font_set, has_desktop, login_item,
-    notify, open_address, open_for_editing, play_sound, preferred_languages, program_path, screen_locked, set_login_item, system_dark, taskbar_dark, utc_offset,
+    notify, open_address, open_for_editing, play_sound, preferred_languages, program_path, screen_locked, screen_saver, set_login_item, system_dark, taskbar_dark, utc_offset,
 };
 
 #[cfg(windows)]
@@ -115,7 +115,7 @@ pub mod windows;
 #[cfg(windows)]
 pub use windows::{
     DesktopShortcuts, FloatingWindow, GalleryWindow, HidDevice, SettingsWindow, Video, ask_text, ask_to_notify, bring_forward, chinese_as, choose_media, confirm, decode_image, fahrenheit, fallback_faces, first_weekday, font_family, font_set, local_offset, login_item,
-    notify, open_address, open_for_editing, play_sound, preferred_languages, process_runs, program_path, screen_locked, set_login_item, system_dark, taskbar_dark, utc_offset,
+    notify, open_address, open_for_editing, play_sound, preferred_languages, process_runs, program_path, screen_locked, screen_saver, set_login_item, system_dark, taskbar_dark, utc_offset,
 };
 
 /// The library's function `name`, as the type `F`, which has to be its own.

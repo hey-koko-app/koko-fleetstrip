@@ -2,7 +2,7 @@
 
 use super::{Strings, hours_ahead, name_in, percents, short_count, split};
 use crate::claude::Source;
-use crate::config::TemperatureUnit;
+use crate::config::{Background, TemperatureUnit};
 use crate::feeds::weather::Sky;
 use crate::layout::{Board, Fit, Kind, Preset, Speed};
 use crate::lunar::Festival;
@@ -366,6 +366,15 @@ pub static KO: Strings = Strings {
     window_opacity: "불투명도",
     window_resize_tip: |sizes| format!("드래그하거나 클릭하여 크기 조절: {}", percents(sizes)),
     appearance: "화면 모드",
+    background: "배경",
+    background_name: |b| match b {
+        Background::Plain => "없음",
+        Background::Auto => "계절에 따름",
+        Background::Spring => "봄",
+        Background::Summer => "여름",
+        Background::Autumn => "가을",
+        Background::Winter => "겨울",
+    },
     language: "언어",
     font_own_title: "한글 서체",
     font_latin_title: "영문 및 숫자 서체",

@@ -7,11 +7,11 @@ use super::dialogs::{fonts, with_themes};
 use super::floating::{Screen, is_visible, show};
 use super::fonts::font_in_use;
 use super::{text, wide};
-use crate::config::{Appearance, BRIGHTNESS_MIN, Language, Orientation, ReplySettings, WindowKind, WindowSettings};
+use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientation, ReplySettings, WindowKind, WindowSettings};
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -343,6 +343,7 @@ struct Contents {
     about: HWND,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
+    background: Choice<Background>,
     latin: Choice<Option<String>>,
     /// The font for the language's own script.
     own: Choice<Option<String>>,
@@ -450,6 +451,8 @@ impl Contents {
         f.label(t.appearance, t);
         let appearances = [(Appearance::Auto, t.match_system), (Appearance::Light, t.light), (Appearance::Dark, t.dark)];
         let appearance = f.choice(appearances.map(|(a, title)| (a, item(title))).to_vec(), Change::Appearance);
+        f.label(t.background, t);
+        let background = f.choice(backgrounds(t), Change::Background);
         f.label(t.font_latin_title, t);
         let latin = f.choice(font_items(t, Script::Latin, &font_in_use(Script::Latin, &s.font)), |family| Change::Font(Script::Latin, family));
         f.label(t.font_own_title, t);
@@ -565,6 +568,7 @@ impl Contents {
             about,
             language,
             appearance,
+            background,
             latin,
             own,
             login,
@@ -596,6 +600,7 @@ impl Contents {
         say(self.about, &panel_text(s).join("\r\n"));
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
+        self.background.select(&s.background);
         for (script, choice) in [(Script::Latin, &self.latin), (Script::of(self.lang), &self.own)] {
             let used = font_in_use(script, &s.font);
             if !choice.select(&Some(used.clone())) {
@@ -962,7 +967,8 @@ mod tests {
         };
         choose(0, c.language.window, 1);
         choose(0, c.appearance.window, 1);
-        assert_eq!(took(), [Change::Language(Language::of(Lang::ALL[0])), Change::Appearance(Appearance::Light)]);
+        choose(0, c.background.window, 1);
+        assert_eq!(took(), [Change::Language(Language::of(Lang::ALL[0])), Change::Appearance(Appearance::Light), Change::Background(Background::Auto)]);
         let last = c.latin.values.borrow().len() - 1;
         choose(0, c.latin.window, last);
         assert_eq!(took(), [Change::Font(Script::Latin, None)]);

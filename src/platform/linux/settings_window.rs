@@ -5,11 +5,11 @@
 
 use super::fonts::font_in_use;
 use super::gtk::{self, Object};
-use crate::config::{Appearance, BRIGHTNESS_MIN, Language, Orientation, ReplySettings, WindowKind, WindowSettings};
+use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientation, ReplySettings, WindowKind, WindowSettings};
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_int};
 use std::ptr::null_mut;
@@ -316,6 +316,7 @@ struct Contents {
     about: Object,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
+    background: Choice<Background>,
     latin: Choice<Option<String>>,
     /// The font for the language's own script.
     own: Choice<Option<String>>,
@@ -370,6 +371,7 @@ impl Contents {
         let language = f.choice(t.language, languages, Change::Language);
         let appearances = [(Appearance::Auto, t.match_system), (Appearance::Light, t.light), (Appearance::Dark, t.dark)];
         let appearance = f.choice(t.appearance, appearances.map(|(a, title)| (a, item(title))).to_vec(), Change::Appearance);
+        let background = f.choice(t.background, backgrounds(t), Change::Background);
         let latin = f.choice(t.font_latin_title, font_items(t, Script::Latin, &font_in_use(Script::Latin, &s.font)), |family| Change::Font(Script::Latin, family));
         let script = Script::of(s.lang);
         let own = f.choice(t.font_own_title, font_items(t, script, &font_in_use(script, &s.font)), move |family| Change::Font(script, family));
@@ -453,6 +455,7 @@ impl Contents {
             about,
             language,
             appearance,
+            background,
             latin,
             own,
             login,
@@ -478,6 +481,7 @@ impl Contents {
         say(self.about, &panel_text(s).join("\n"));
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
+        self.background.select(&s.background);
         for (script, choice) in [(Script::Latin, &self.latin), (Script::of(self.lang), &self.own)] {
             let used = font_in_use(script, &s.font);
             if !choice.select(&Some(used.clone())) {
@@ -703,6 +707,7 @@ pub fn check() {
     assert_eq!(words(c.about), "已连接\nTrofeo Vision 1280 × 480\n序列号 4250315A");
     assert_eq!((now(c.language.combo), now(c.panels.combo), words(c.percent)), (2, 0, "90%".into()));
     choose(c.language.combo, 1);
+    choose(c.background.combo, 5);
     choose(c.panels.combo, 1);
     choose(c.window.combo, 2);
     set_on(c.rotate, true);
@@ -711,7 +716,7 @@ pub fn check() {
     unsafe { gtk::gtk_range_set_value(c.slider, 61.0) };
     let told = took();
     let replies = ReplySettings { notify: s.claude.notify, sound: true };
-    let wanted = [Change::Language(Language::En), Change::Panel("0416:5408".into()), Change::Window(WindowKind::Square), Change::Rotate(true), Change::Claude(replies), Change::Brightness(60)];
+    let wanted = [Change::Language(Language::En), Change::Background(Background::Winter), Change::Panel("0416:5408".into()), Change::Window(WindowKind::Square), Change::Rotate(true), Change::Claude(replies), Change::Brightness(60)];
     assert_eq!(told, wanted);
     // The desktops: only one of the user's own has a field, for its name.
     let fields = c.desktops.fields.borrow().clone();

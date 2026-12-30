@@ -17,12 +17,14 @@ Usage:
   fleetstrip uninstall [--purge]   Windows: take it away again; --purge, with its settings
   fleetstrip snapshot OUT.png [MODE] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N]
                               [--vertical|--horizontal] [--edit] [--panel WIDTHxHEIGHT]
+                              [--background none|auto|spring|summer|autumn|winter]
                                    draw one picture to a PNG without the panel;
                                    MODE is local, live (default), demo, demo-local, demo-widgets,
                                    busy, many, few, calibration, or square and demo-square for
                                    the floating window; --vertical draws the picture for a panel
                                    on its end; --panel, the picture of a panel of that many
-                                   pixels; --edit adds what the layout editor shows
+                                   pixels; --background has a season behind the cards;
+                                   --edit adds what the layout editor shows
   fleetstrip --version
 ";
 

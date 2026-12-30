@@ -30,7 +30,8 @@ pub use settings_window::SettingsWindow;
 use crate::platform::LoginItem;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// `text`, the name of a place, with its Chinese characters as Traditional
 /// Chinese writes them, or else as Simplified Chinese does.
@@ -118,6 +119,31 @@ fn prefers_dark(answer: &str) -> bool {
 
 pub fn screen_locked() -> bool {
     false
+}
+
+/// Whether the desktop's screen saver is on, which on Linux is its lock screen
+/// too. Asked every five seconds, as asking starts a program.
+pub fn screen_saver() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    if !has_desktop() {
+        return false;
+    }
+    let mut last = LAST.lock().unwrap();
+    if let Some((_, on)) = last.filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+        return on;
+    }
+    // GNOME's, and the one of KDE and others.
+    let on = [("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"), ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")].iter().any(|(name, path)| {
+        let out = Command::new("busctl").args(["--user", "--auto-start=no", "--timeout=1", "call", name, path, name, "GetActive"]).stdin(Stdio::null()).output();
+        out.is_ok_and(|o| o.status.success() && is_true(&String::from_utf8_lossy(&o.stdout)))
+    });
+    *last = Some((Instant::now(), on));
+    on
+}
+
+/// From the answer to a yes or no question, such as "b true".
+fn is_true(answer: &str) -> bool {
+    answer.trim() == "b true"
 }
 
 pub fn fahrenheit() -> bool {
@@ -217,5 +243,6 @@ mod tests {
     fn a_desktop_says_whether_it_is_dark() {
         assert!(prefers_dark("v v u 1\n"));
         assert!(!prefers_dark("v v u 2\n") && !prefers_dark("v v u 0\n") && !prefers_dark(""));
+        assert!(is_true("b true\n") && !is_true("b false\n") && !is_true(""));
     }
 }

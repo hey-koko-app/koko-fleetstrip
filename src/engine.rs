@@ -8,7 +8,7 @@ use crate::claude_usage;
 use crate::codex;
 use crate::media;
 use crate::desktop::{self, Desktop};
-use crate::config::{Appearance, DisplayChange, DisplaySettings, FontSettings, Language, Orientation, PANEL_SIZE, ReplySettings, Store, WindowKind, WindowSettings};
+use crate::config::{Appearance, Background, DisplayChange, DisplaySettings, FontSettings, Language, Orientation, PANEL_SIZE, ReplySettings, Store, WindowKind, WindowSettings};
 use crate::feeds::{air, stocks, weather};
 use crate::fleet::{Fleet, ssh};
 use crate::floating;
@@ -21,6 +21,7 @@ use crate::panel::{self, Found, MAX_JPEG, Panel, PanelError};
 use crate::platform;
 use crate::render::Canvas;
 use crate::screens::{self, EditView};
+use crate::seasons::Season;
 use crate::theme::{Mode, Theme};
 use crate::timefmt::LocalTime;
 use crate::widgets::Data;
@@ -73,6 +74,7 @@ pub struct Status {
     pub brightness: u32,
     pub language: Language,
     pub appearance: Appearance,
+    pub background: Background,
     pub font: FontSettings,
     /// The language in use, with `Language::Auto` resolved.
     pub lang: Lang,
@@ -129,6 +131,7 @@ enum Command {
     Brightness(u32),
     Language(Language),
     Appearance(Appearance),
+    Background(Background),
     Font(FontSettings),
     Window(WindowKind),
     WindowSize(u32),
@@ -200,6 +203,9 @@ impl Engine {
                         // While a picture moves, pictures between the seconds too.
                         let wake = if w.repaint {
                             now
+                        } else if w.scene_paces() && w.next_frame + SCENE_FRAME / 2 > deadline {
+                            // The picture of the next second is about to come, and is the scene's next too.
+                            deadline
                         } else if w.frame_gap().is_some() {
                             deadline.min(w.next_frame.max(now))
                         } else {
@@ -226,6 +232,7 @@ impl Engine {
                             }
                             Ok(Command::Language(l)) => w.change(|s| s.language = l),
                             Ok(Command::Appearance(a)) => w.change(|s| s.appearance = a),
+                            Ok(Command::Background(b)) => w.change(|s| s.background = b),
                             Ok(Command::Font(f)) => w.change(|s| s.font = f),
                             Ok(Command::Window(k)) => {
                                 // Turned on or off by hand, the window stands in for no panel any more.
@@ -358,6 +365,10 @@ impl Engine {
         let _ = self.tx.send(Command::Appearance(appearance));
     }
 
+    pub fn set_background(&self, background: Background) {
+        let _ = self.tx.send(Command::Background(background));
+    }
+
     pub fn set_font(&self, font: FontSettings) {
         let _ = self.tx.send(Command::Font(font));
     }
@@ -471,6 +482,10 @@ impl Engine {
 /// The time between pictures while only the wave through a working Claude Code
 /// session's words moves: five a second, which it is smooth enough at.
 const WAVE_FRAME: Duration = Duration::from_millis(200);
+/// The time between pictures while only the season behind the cards moves.
+/// Eight a second are smooth enough for what falls slowly, and few enough for
+/// the panel to be sent them in full colour resolution, which keeps text sharp.
+const SCENE_FRAME: Duration = Duration::from_millis(125);
 /// About how long it takes to encode a picture that moves.
 const ENCODING: Duration = Duration::from_millis(4);
 /// How often it is looked which panels are plugged in.
@@ -612,6 +627,14 @@ struct Worker {
     on_frame: Box<dyn Fn(Frame) + Send>,
     lang: Lang,
     system_dark: bool,
+    /// Whether a screen saver runs or the screen is locked: nobody is there for a season to move for.
+    away: bool,
+    /// The season behind the cards, if any, and since when it has moved.
+    season: Option<Season>,
+    scene_since: Instant,
+    /// In the picture being drawn, only the scene moves: the cards are as last drawn, and when that was.
+    scene_only: bool,
+    cards_drawn: Instant,
     ticks: u64,
     /// For checking: every picture sent is also written to this file.
     dump: Option<std::path::PathBuf>,
@@ -693,6 +716,11 @@ impl Worker {
             on_frame,
             lang,
             system_dark: platform::system_dark(),
+            away: false,
+            season: None,
+            scene_since: Instant::now(),
+            scene_only: false,
+            cards_drawn: Instant::now(),
             ticks: 0,
             dump: std::env::var_os("FLEETSTRIP_DUMP").map(Into::into),
             timing: std::env::var_os("FLEETSTRIP_TIMING").is_some(),
@@ -708,6 +736,7 @@ impl Worker {
         let s = &w.store.current;
         w.in_use = s.panel(&s.display.panel).or(s.panels.first()).map(|p| p.id.clone());
         w.desktops = w.store.current.desktops();
+        w.season = w.season_shown();
         w.media.set_fps(w.video_fps());
         w.fit_canvas();
         w.fahrenheit = w.store.current.weather.unit.fahrenheit();
@@ -1015,6 +1044,7 @@ impl Worker {
         self.lang = self.store.current.language.resolve();
         self.fahrenheit = self.store.current.weather.unit.fahrenheit();
         self.desktops = self.store.current.desktops();
+        self.season = self.season_shown();
         self.fit_canvas();
         self.note_switch();
         self.want_feeds();
@@ -1022,6 +1052,21 @@ impl Worker {
 
     fn mode(&self) -> Mode {
         self.store.current.appearance.resolve(|| self.system_dark)
+    }
+
+    /// The season whose scene is behind the cards, as the settings have it; none while nobody is there.
+    fn season_shown(&self) -> Option<Season> {
+        if self.away { None } else { self.store.current.background.season(Season::now) }
+    }
+
+    /// Takes the season away when a screen saver starts or the screen is locked, and brings it back after.
+    fn note_away(&mut self) {
+        let away = self.store.current.background != Background::Plain && (platform::screen_saver() || platform::screen_locked());
+        if away != self.away {
+            eprintln!("FleetStrip: {}", if away { "a screen saver runs or the screen is locked; no background" } else { "the background is back" });
+            self.away = away;
+            self.season = self.season_shown();
+        }
     }
 
     /// The pictures whose layouts can be edited, as `Status` has them.
@@ -1059,6 +1104,7 @@ impl Worker {
             brightness: display.brightness(),
             language: s.language,
             appearance: s.appearance,
+            background: s.background,
             font: s.font.clone(),
             lang: self.lang,
             window: WindowSettings { show: self.window_shows(), ..s.window.clone() },
@@ -1091,11 +1137,13 @@ impl Worker {
         if self.store.reload() {
             self.settings_changed();
         }
-        // The system's appearance and languages change rarely; look every few seconds.
+        self.note_away();
+        // The system's appearance and languages, and the season, change rarely; look every few seconds.
         if self.ticks % 5 == 0 {
             self.system_dark = platform::system_dark();
             self.week_start = platform::first_weekday();
             self.fahrenheit = self.store.current.weather.unit.fahrenheit();
+            self.season = self.season_shown();
             if self.store.current.language == Language::Auto {
                 self.lang = Language::Auto.resolve();
             }
@@ -1164,6 +1212,10 @@ impl Worker {
         self.media.set_fps(self.video_fps());
         self.media_now = self.media.book();
         self.present((sampled - started).as_secs_f64() * 1e3);
+        // This picture took its turn among those of the scene.
+        if self.scene_paces() {
+            self.next_frame = started + SCENE_FRAME;
+        }
     }
 
     /// How often the panel is sent pictures while one moves.
@@ -1204,9 +1256,34 @@ impl Worker {
         self.switched.is_some_and(|t| t.elapsed() < SLIDE + self.slide_frame())
     }
 
+    /// Whether a wave runs through a working session's words in the Claude Code or Codex widget.
+    fn waving(&self) -> bool {
+        let busy = |sessions: &[Session]| sessions.iter().any(|s| s.state == claude::State::Working);
+        (self.shown_widgets.contains(&Widget::Claude) && busy(self.claude.sessions()))
+            || (self.shown_widgets.contains(&Widget::Codex) && busy(self.codex.sessions()))
+    }
+
+    /// Whether a season moves behind the cards of a picture on show.
+    fn scene_moves(&self) -> bool {
+        self.season.is_some()
+            && self.calibrate_until.is_none()
+            && (self.panel.is_some() || self.edit.is_some() || (floating::supported() && self.window_shows() != WindowKind::Off))
+    }
+
+    /// Whether it sets the pace: nothing moves that wants more pictures than it does.
+    fn scene_paces(&self) -> bool {
+        self.scene_moves() && !self.edit_sliding() && !self.sliding() && !self.moving()
+    }
+
+    /// Whether the cards can stay as last drawn in the next picture: nothing on
+    /// them moves, or only a wave, which every other picture is enough for.
+    fn cards_stay(&self) -> bool {
+        self.scene_paces() && (!self.waving() || self.cards_drawn.elapsed() < WAVE_FRAME * 3 / 4)
+    }
+
     /// The time between pictures while one moves, or None: every `frame_time`
-    /// while `moving`; only a wave runs through a working session's words in
-    /// the Claude Code or Codex widget, every `WAVE_FRAME`.
+    /// while `moving`; every `SCENE_FRAME` for a season behind the cards, and
+    /// every `WAVE_FRAME` if all that moves is a wave through some words.
     fn frame_gap(&self) -> Option<Duration> {
         if self.edit_sliding() {
             return Some(EDIT_FRAME);
@@ -1217,10 +1294,10 @@ impl Worker {
         if self.moving() {
             return Some(self.frame_time());
         }
-        let busy = |sessions: &[Session]| sessions.iter().any(|s| s.state == claude::State::Working);
-        let working = (self.shown_widgets.contains(&Widget::Claude) && busy(self.claude.sessions()))
-            || (self.shown_widgets.contains(&Widget::Codex) && busy(self.codex.sessions()));
-        working.then_some(WAVE_FRAME)
+        if self.scene_moves() {
+            return Some(SCENE_FRAME);
+        }
+        self.waving().then_some(WAVE_FRAME)
     }
 
     /// A picture between the seconds, while one moves: nothing is read again but the moving pictures.
@@ -1230,12 +1307,14 @@ impl Worker {
         let gap = self.frame_gap().unwrap_or(self.frame_time());
         self.next_frame = if self.next_frame + gap > now { self.next_frame + gap } else { now + gap };
         self.media_now = self.media.book();
+        self.scene_only = self.cards_stay();
         // Widgets being edited slide in the floating window; the panel's picture stays as it is.
         if self.edit_sliding() {
             self.draw_window();
         } else {
             self.present(0.0);
         }
+        self.scene_only = false;
         if self.switched.is_some_and(|t| t.elapsed() > TOAST + 2 * self.frame_time()) {
             self.switched = None;
         }
@@ -1247,6 +1326,9 @@ impl Worker {
         self.repaint = false;
         self.widgets_moving.set(false);
         let sampled = Instant::now();
+        if !self.scene_only {
+            self.cards_drawn = sampled;
+        }
         let shared = self.draw_window();
         let window_drawn = Instant::now();
         // What the window drew is no picture for a panel that only comes now.
@@ -1319,7 +1401,11 @@ impl Worker {
     /// Draws `board` on `canvas`: the layout it shows now, the layout being
     /// edited with the editor's marks over it, or the calibration picture.
     fn paint(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
-        canvas.set_theme(Theme::get(self.mode()));
+        canvas.set_theme(Theme::on(self.mode(), self.season.is_some()));
+        canvas.set_scene(self.season, self.scene_since.elapsed().as_secs_f64());
+        if self.scene_only && canvas.move_scene() {
+            return;
+        }
         canvas.set_fonts(&self.store.current.font, self.lang);
         let strings = self.lang.strings();
         if calibrating {
@@ -1355,6 +1441,7 @@ impl Worker {
                 let rects = self.edit_slide.rects(v, Instant::now());
                 screens::draw_edit(canvas, strings, &data, v, &rects);
                 screens::overlay(canvas, v, &rects);
+                canvas.lay_on_scene();
             }
             None => {
                 // While a desktop comes in, its picture as first drawn moves: it is not drawn again.
@@ -1364,6 +1451,7 @@ impl Worker {
                     if items.is_empty() {
                         screens::empty(canvas, strings);
                     }
+                    canvas.lay_on_scene();
                 }
                 self.paint_switch(canvas);
             }

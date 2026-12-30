@@ -160,11 +160,25 @@ pub static LIGHT: Theme = Theme {
     glow: 0.25,
 };
 
+/// The same where a season shows through the cards, which are then less even:
+/// the faintest text stands out more.
+static DARK_ON_SCENE: Theme = Theme { ink3: Rgba::hex(0x8F9BAB), ..DARK };
+static LIGHT_ON_SCENE: Theme = Theme { ink2: Rgba::hex(0x585858), ink3: Rgba::hex(0x666666), ..LIGHT };
+
 impl Theme {
     pub fn get(mode: Mode) -> &'static Theme {
         match mode {
             Mode::Dark => &DARK,
             Mode::Light => &LIGHT,
+        }
+    }
+
+    /// The theme for cards on a season's scene, if `scene`.
+    pub fn on(mode: Mode, scene: bool) -> &'static Theme {
+        match (mode, scene) {
+            (Mode::Dark, true) => &DARK_ON_SCENE,
+            (Mode::Light, true) => &LIGHT_ON_SCENE,
+            (mode, false) => Theme::get(mode),
         }
     }
 }

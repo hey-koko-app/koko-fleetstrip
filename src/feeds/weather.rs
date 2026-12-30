@@ -113,9 +113,9 @@ pub enum Report {
 /// Reports by the city a widget names; "" is the place of this Mac's time zone.
 pub type Book = HashMap<String, Report>;
 
-/// The city of the system's time zone, such as "Chicago" for America/Chicago.
-pub fn zone_city() -> Option<String> {
-    let zone = std::env::var("TZ").ok().filter(|z| z.contains('/')).or_else(|| {
+/// The system's time zone, such as America/Chicago.
+pub fn zone_name() -> Option<String> {
+    std::env::var("TZ").ok().filter(|z| z.contains('/')).or_else(|| {
         #[cfg(windows)]
         return crate::platform::windows::time_zone();
         #[cfg(not(windows))]
@@ -124,7 +124,12 @@ pub fn zone_city() -> Option<String> {
             let s = link.to_string_lossy().into_owned();
             Some(s.split("zoneinfo/").nth(1)?.to_string())
         }
-    })?;
+    })
+}
+
+/// The city of the system's time zone, such as "Chicago" for America/Chicago.
+pub fn zone_city() -> Option<String> {
+    let zone = zone_name()?;
     let city = zone.rsplit('/').next()?.replace('_', " ");
     (!zone.starts_with("Etc/") && !city.is_empty()).then_some(city)
 }

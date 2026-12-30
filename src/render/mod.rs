@@ -213,6 +213,17 @@ fn blurred(image: &Pixmap, veil: Rgba) -> Option<Pixmap> {
     Some(out)
 }
 
+/// Puts a premultiplied colour over a pixel.
+#[inline(always)]
+pub(crate) fn over(pixel: &mut [u8], c: [u8; 4]) {
+    let keep = 255 - c[3] as u32;
+    for i in 0..4 {
+        // Divided by 255, rounded.
+        let x = pixel[i] as u32 * keep + 128;
+        pixel[i] = c[i].saturating_add(((x + (x >> 8)) >> 8) as u8);
+    }
+}
+
 pub struct Canvas {
     pub pixmap: Pixmap,
     fonts: Fonts,

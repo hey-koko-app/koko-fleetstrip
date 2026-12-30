@@ -29,6 +29,7 @@ pub mod panel;
 pub mod platform;
 pub mod render;
 pub mod screens;
+pub mod seasons;
 pub mod settings_window;
 #[cfg(unix)]
 mod signals;

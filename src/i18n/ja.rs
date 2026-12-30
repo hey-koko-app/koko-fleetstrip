@@ -352,6 +352,7 @@ pub static JA: Strings = Strings {
     quit: "FleetStrip を終了",
 
     field: |s| format!("{s}:"),
+    settings_about: "情報",
     settings_general: "一般",
     settings_panel: "パネル",
     panel_used: "使用するパネル",
@@ -398,6 +399,7 @@ pub static JA: Strings = Strings {
     dark: "ダーク",
     edit_settings: "設定ファイルを編集…",
     edit_settings_note: "マシンの一覧とその他の設定はこのファイルにあります。保存すると数秒で反映されます。",
+    version: |v| format!("バージョン {v}"),
     support: "FleetStrip を支援…",
     support_note: "FleetStrip は無料です。気に入っていただけたら、GitHub Sponsors から支援できます。",
     start_at_login: "ログイン時に起動",

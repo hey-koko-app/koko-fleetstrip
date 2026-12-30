@@ -346,6 +346,7 @@ pub static KO: Strings = Strings {
     quit: "FleetStrip 종료",
 
     field: |s| format!("{s}:"),
+    settings_about: "정보",
     settings_general: "일반",
     settings_panel: "패널",
     panel_used: "사용할 패널",
@@ -392,6 +393,7 @@ pub static KO: Strings = Strings {
     dark: "다크",
     edit_settings: "설정 파일 편집…",
     edit_settings_note: "기기 목록과 몇 가지 설정이 이 파일에 있습니다. 저장하면 몇 초 안에 적용됩니다.",
+    version: |v| format!("버전 {v}"),
     support: "FleetStrip 후원하기…",
     support_note: "FleetStrip은 무료입니다. 마음에 드시면 GitHub Sponsors에서 후원할 수 있습니다.",
     start_at_login: "로그인 시 시작",

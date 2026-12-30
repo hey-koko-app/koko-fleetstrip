@@ -15,7 +15,7 @@ use crate::platform::linux::{
     session::{Asked, Running},
     shell::{self, CheckMenuItem, ControlFlow, Event, EventLoopBuilder, Icon, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, StartCause, Submenu, TrayIcon, TrayIconBuilder, accelerator::{Accelerator, Code, Modifiers}},
 };
-use crate::settings_window::{Change, SPONSOR, Script};
+use crate::settings_window::{Change, SPONSOR, Script, VERSION};
 use crate::snapshot::Look;
 #[cfg(unix)]
 use crate::signals;
@@ -122,7 +122,7 @@ impl Items {
             window: CheckMenuItem::new(t.floating_window, true, false, None),
             edit_layout: MenuItem::new(t.edit_layout, true, None),
             settings: MenuItem::new(t.settings, true, key(Modifiers::META, Code::Comma)),
-            about: MenuItem::new(format!("FleetStrip {}", env!("CARGO_PKG_VERSION")), false, None),
+            about: MenuItem::new(format!("FleetStrip {VERSION}"), false, None),
             quit: MenuItem::new(t.quit, true, key(Modifiers::META, Code::KeyQ)),
         }
     }

@@ -377,6 +377,7 @@ pub struct Strings {
     /// What a control is for, before it: "Language:".
     pub field: fn(&str) -> String,
     /// The tabs, besides the floating window's.
+    pub settings_about: &'static str,
     pub settings_general: &'static str,
     pub settings_panel: &'static str,
     /// Which of the panels plugged in is used: the menu's submenu, and the settings window's choice.
@@ -420,6 +421,8 @@ pub struct Strings {
     /// Opens the settings file; and what else is in it.
     pub edit_settings: &'static str,
     pub edit_settings_note: &'static str,
+    /// Which FleetStrip this is, given its version.
+    pub version: fn(&str) -> String,
     /// Opens the page where a tip can be left; and what it is.
     pub support: &'static str,
     pub support_note: &'static str,
@@ -995,6 +998,7 @@ pub static EN: Strings = Strings {
     quit: "Quit FleetStrip",
 
     field: |s| format!("{s}:"),
+    settings_about: "About",
     settings_general: "General",
     settings_panel: "Panel",
     panel_used: "Panel in Use",
@@ -1041,6 +1045,7 @@ pub static EN: Strings = Strings {
     dark: "Dark",
     edit_settings: "Edit Settings File…",
     edit_settings_note: "The machines and a few more settings are listed in this file. Changes apply a few seconds after saving.",
+    version: |v| format!("Version {v}"),
     support: "Support FleetStrip…",
     support_note: "FleetStrip is free. If you like it, you can leave a tip through GitHub Sponsors.",
     start_at_login: "Start at login",
@@ -1529,6 +1534,7 @@ pub static ZH_HANS: Strings = Strings {
     quit: "退出 FleetStrip",
 
     field: |s| format!("{s}："),
+    settings_about: "关于",
     settings_general: "通用",
     settings_panel: "屏幕",
     panel_used: "使用的屏幕",
@@ -1575,6 +1581,7 @@ pub static ZH_HANS: Strings = Strings {
     dark: "深色",
     edit_settings: "编辑设置文件…",
     edit_settings_note: "机器列表和另外几项设置写在这个文件里，保存后几秒内生效。",
+    version: |v| format!("版本 {v}"),
     support: "赞助 FleetStrip…",
     support_note: "FleetStrip 免费使用。喜欢的话，可以通过 GitHub Sponsors 打赏。",
     start_at_login: "登录时自动启动",
@@ -2057,6 +2064,7 @@ pub static ZH_HANT: Strings = Strings {
     quit: "結束 FleetStrip",
 
     field: |s| format!("{s}："),
+    settings_about: "關於",
     settings_general: "一般",
     settings_panel: "螢幕",
     panel_used: "使用的螢幕",
@@ -2103,6 +2111,7 @@ pub static ZH_HANT: Strings = Strings {
     dark: "深色",
     edit_settings: "編輯設定檔…",
     edit_settings_note: "機器列表和另外幾項設定寫在這個檔案裡，儲存後幾秒內生效。",
+    version: |v| format!("版本 {v}"),
     support: "贊助 FleetStrip…",
     support_note: "FleetStrip 免費使用。喜歡的話，可以透過 GitHub Sponsors 贊助。",
     start_at_login: "登入時自動啟動",

@@ -9,7 +9,7 @@ use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientatio
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_int};
 use std::ptr::null_mut;
@@ -25,9 +25,10 @@ const CONTROL: c_int = 260;
 const LIST: c_int = 190;
 /// About how many characters wide a line of a note gets.
 const NOTE: c_int = 46;
-/// GDK_KEY_Escape, and GTK_ICON_SIZE_MENU.
+/// GDK_KEY_Escape, GTK_ICON_SIZE_MENU, and GTK_JUSTIFY_CENTER.
 const ESCAPE: u32 = 0xFF1B;
 const SMALL: c_int = 1;
+const CENTERED: c_int = 2;
 
 type OnChange = Rc<dyn Fn(Change)>;
 
@@ -308,12 +309,69 @@ impl Desktops {
     }
 }
 
+/// What the tab about FleetStrip shows, in the middle, one under the other:
+/// its icon, name and version, and where to leave a tip.
+struct About {
+    column: Object,
+    #[cfg(test)]
+    version: Object,
+    #[cfg(test)]
+    support: Object,
+}
+
+impl About {
+    fn new(tabs: Object, t: &Strings, on_change: &OnChange) -> Self {
+        // SAFETY: as above; texts, attributes and the picture are copied or kept by what shows them.
+        unsafe {
+            let column = gtk::gtk_box_new(1, LINES as c_int);
+            gtk::gtk_container_set_border_width(column, MARGIN);
+            gtk::gtk_widget_set_halign(column, gtk::ALIGN_CENTER);
+            let add = |control: Object| {
+                gtk::gtk_widget_set_halign(control, gtk::ALIGN_CENTER);
+                gtk::gtk_box_pack_start(column, control, 0, 0, 0);
+                control
+            };
+            let scale = gtk::gtk_widget_get_scale_factor(tabs).max(1);
+            if let Some(icon) = crate::icon::app(ICON * scale as u32) {
+                let picture = gtk::gdk_cairo_surface_create_from_pixbuf(gtk::pixbuf(icon), scale, null_mut());
+                add(gtk::gtk_image_new_from_surface(picture));
+                gtk::cairo_surface_destroy(picture);
+            }
+            let name = add(gtk::gtk_label_new(c"FleetStrip".as_ptr()));
+            let list = gtk::pango_attr_list_new();
+            gtk::pango_attr_list_insert(list, gtk::pango_attr_weight_new(600));
+            gtk::pango_attr_list_insert(list, gtk::pango_attr_scale_new(1.5));
+            gtk::gtk_label_set_attributes(name, list);
+            gtk::pango_attr_list_unref(list);
+            let version = add(gtk::gtk_label_new(gtk::text(&(t.version)(VERSION)).as_ptr()));
+            // To copy it.
+            gtk::gtk_label_set_selectable(version, 1);
+            let support = add(gtk::gtk_button_new_with_label(gtk::text(t.support).as_ptr()));
+            let on_change = on_change.clone();
+            gtk::on(support, c"clicked", move || on_change(Change::Support));
+            let note = add(gtk::gtk_label_new(gtk::text(t.support_note).as_ptr()));
+            gtk::gtk_label_set_line_wrap(note, 1);
+            gtk::gtk_label_set_max_width_chars(note, NOTE);
+            gtk::gtk_label_set_justify(note, CENTERED);
+            Self {
+                column,
+                #[cfg(test)]
+                version,
+                #[cfg(test)]
+                support,
+            }
+        }
+    }
+}
+
 /// The tabs and their controls, in one language.
 struct Contents {
     lang: Lang,
     tabs: Object,
-    /// What the panel says about itself, a line each, on the first tab.
-    about: Object,
+    #[cfg(test)]
+    about: About,
+    /// What the panel says about itself, a line each, on the general tab.
+    panel: Object,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
     background: Choice<Background>,
@@ -360,12 +418,16 @@ impl Contents {
         };
         let item = |title: &str| title.to_string();
 
+        let about = About::new(tabs, t, on_change);
+        // SAFETY: as above.
+        unsafe { gtk::gtk_notebook_append_page(tabs, about.column, gtk::gtk_label_new(gtk::text(t.settings_about).as_ptr())) };
+
         let mut f = form(t.settings_general);
         f.label(t.settings_panel, gtk::ALIGN_START);
-        let about = f.note("");
+        let panel = f.note("");
         // To copy the serial number.
         // SAFETY: as above.
-        unsafe { gtk::gtk_label_set_selectable(about, 1) };
+        unsafe { gtk::gtk_label_set_selectable(panel, 1) };
         let mut languages = vec![(Language::Auto, item(t.match_system))];
         languages.extend(Lang::ALL.map(|l| (Language::of(l), item(l.native_name()))));
         let language = f.choice(t.language, languages, Change::Language);
@@ -378,8 +440,6 @@ impl Contents {
         let login = f.toggle(t.start_at_login, Change::StartAtLogin);
         f.button(t.edit_settings, Change::OpenFile);
         f.note(t.edit_settings_note);
-        f.button(t.support, Change::Support);
-        f.note(t.support_note);
 
         let mut f = form(t.settings_panel);
         let panels = f.choice(t.panel_used, panel_items(t, &s.panels), Change::Panel);
@@ -452,7 +512,9 @@ impl Contents {
         Self {
             lang: s.lang,
             tabs,
+            #[cfg(test)]
             about,
+            panel,
             language,
             appearance,
             background,
@@ -478,7 +540,7 @@ impl Contents {
 
     fn show(&self, s: &Status) {
         let t = self.lang.strings();
-        say(self.about, &panel_text(s).join("\n"));
+        say(self.panel, &panel_text(s).join("\n"));
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
         self.background.select(&s.background);
@@ -704,7 +766,15 @@ pub fn check() {
     let words = |label: Object| unsafe { gtk::read(gtk::gtk_label_get_text(label)) };
     let now = |combo: Object| unsafe { gtk::gtk_combo_box_get_active(combo) };
     let choose = |combo: Object, i: c_int| unsafe { gtk::gtk_combo_box_set_active(combo, i) };
-    assert_eq!(words(c.about), "已连接\nTrofeo Vision 1280 × 480\n序列号 4250315A");
+    // The tab about FleetStrip comes first.
+    assert_eq!(unsafe { gtk::gtk_notebook_get_current_page(c.tabs) }, 0);
+    assert_eq!(words(c.about.version), format!("版本 {VERSION}"));
+    unsafe { gtk::gtk_widget_activate(c.about.support) };
+    // A button pressed by the keyboard tells of it a moment later.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    gtk::settle();
+    assert_eq!(took(), [Change::Support]);
+    assert_eq!(words(c.panel), "已连接\nTrofeo Vision 1280 × 480\n序列号 4250315A");
     assert_eq!((now(c.language.combo), now(c.panels.combo), words(c.percent)), (2, 0, "90%".into()));
     choose(c.language.combo, 1);
     choose(c.background.combo, 5);
@@ -739,7 +809,7 @@ pub fn check() {
     // In another language it is made again.
     s.lang = Lang::En;
     w.show(&s);
-    assert!(words(w.state.contents().unwrap().about).starts_with("connected"));
+    assert!(words(w.state.contents().unwrap().panel).starts_with("connected"));
     w.state.close();
     assert!(!w.state.is_open());
 }

@@ -7,20 +7,20 @@ use crate::config::{Appearance, BRIGHTNESS_MIN, Background, FontSettings, Langua
 use crate::engine::{self, Status};
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, snap};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidResignActiveNotification, NSBackingStoreType, NSButton, NSColor, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGridCell, NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSImage,
+    NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGridCell, NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSImage, NSImageView,
     NSBorderType, NSLayoutAttribute, NSLayoutConstraint, NSLayoutConstraintOrientation, NSLineBreakMode, NSMenuItem, NSPopUpButton,
     NSResponder, NSScrollView, NSSlider, NSStackView, NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem, NSTextAlignment,
     NSText, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
     NSWindowToolbarStyle,
 };
 use objc2_foundation::{
-    NSArray, NSEdgeInsets, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSData, NSEdgeInsets, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,6 +42,8 @@ const MARGIN: f64 = 24.0;
 const GAP: f64 = 8.0;
 const ROWS: f64 = 10.0;
 const GROUPS: f64 = 14.0;
+/// The size of the app's name on the tab about it.
+const NAME: f64 = 20.0;
 
 type OnChange = Rc<dyn Fn(Change)>;
 
@@ -243,12 +245,7 @@ impl Form {
 
     /// Small grey text under a control.
     fn note(&self, text: &str) {
-        let note = NSTextField::wrappingLabelWithString(&NSString::from_str(text), self.mtm);
-        note.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
-        note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        note.setSelectable(false);
-        note.setPreferredMaxLayoutWidth(CONTROLS);
-        self.under(&note);
+        self.under(&small(self.mtm, text));
     }
 
     /// Sets the last row a little apart from the rows above it.
@@ -263,25 +260,76 @@ impl Form {
         labels.setWidth(LABELS);
         controls.setXPlacement(NSGridCellPlacement::Leading);
         controls.setWidth(CONTROLS);
-        let view = NSView::initWithFrame(NSView::alloc(self.mtm), NSRect::ZERO);
-        view.addSubview(&self.grid);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-            self.grid.topAnchor().constraintEqualToAnchor_constant(&view.topAnchor(), MARGIN),
-            view.bottomAnchor().constraintEqualToAnchor_constant(&self.grid.bottomAnchor(), MARGIN),
-            self.grid.leadingAnchor().constraintEqualToAnchor_constant(&view.leadingAnchor(), MARGIN),
-            view.trailingAnchor().constraintEqualToAnchor_constant(&self.grid.trailingAnchor(), MARGIN),
-        ]));
-        let title = NSString::from_str(title);
-        let controller = NSViewController::new(self.mtm);
-        controller.setView(&view);
-        controller.setTitle(Some(&title));
-        // The window takes this size when the tab is chosen.
-        controller.setPreferredContentSize(view.fittingSize());
-        let item = NSTabViewItem::tabViewItemWithViewController(&controller);
-        item.setLabel(&title);
-        item.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), Some(&title)).as_deref());
-        item
+        tab(self.mtm, &self.grid, title, symbol)
     }
+}
+
+/// A tab of the window with `content` in it, and room around that.
+fn tab(mtm: MainThreadMarker, content: &NSView, title: &str, symbol: &str) -> Retained<NSTabViewItem> {
+    let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+    view.addSubview(content);
+    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        content.topAnchor().constraintEqualToAnchor_constant(&view.topAnchor(), MARGIN),
+        view.bottomAnchor().constraintEqualToAnchor_constant(&content.bottomAnchor(), MARGIN),
+        content.leadingAnchor().constraintEqualToAnchor_constant(&view.leadingAnchor(), MARGIN),
+        view.trailingAnchor().constraintEqualToAnchor_constant(&content.trailingAnchor(), MARGIN),
+    ]));
+    let title = NSString::from_str(title);
+    let controller = NSViewController::new(mtm);
+    controller.setView(&view);
+    controller.setTitle(Some(&title));
+    // The window takes this size when the tab is chosen.
+    controller.setPreferredContentSize(view.fittingSize());
+    let item = NSTabViewItem::tabViewItemWithViewController(&controller);
+    item.setLabel(&title);
+    item.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), Some(&title)).as_deref());
+    item
+}
+
+/// What the tab about FleetStrip shows, in the middle, one under the other:
+/// its icon, name and version, and where to leave a tip.
+fn about(mtm: MainThreadMarker, t: &Strings, support: &NSButton) -> Retained<NSStackView> {
+    let name = NSTextField::labelWithString(&NSString::from_str("FleetStrip"), mtm);
+    name.setFont(Some(&NSFont::boldSystemFontOfSize(NAME)));
+    let version = NSTextField::labelWithString(&NSString::from_str(&(t.version)(VERSION)), mtm);
+    version.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    // To copy it.
+    version.setSelectable(true);
+    let note = small(mtm, t.support_note);
+    note.setAlignment(NSTextAlignment::Center);
+    let column = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&*name as &NSView, &version, support, &note]), mtm);
+    column.setTranslatesAutoresizingMaskIntoConstraints(false);
+    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    column.setAlignment(NSLayoutAttribute::CenterX);
+    column.setSpacing(ROWS);
+    column.setCustomSpacing_afterView(GAP / 2.0, &name);
+    column.setCustomSpacing_afterView(ROWS + GROUPS, &version);
+    if let Some(image) = icon() {
+        let icon = NSImageView::imageViewWithImage(&image, mtm);
+        column.insertArrangedSubview_atIndex(&icon, 0);
+        column.setCustomSpacing_afterView(GAP / 2.0, &icon);
+    }
+    // As wide as the forms of the other tabs.
+    column.widthAnchor().constraintEqualToConstant(LABELS + GAP + CONTROLS).setActive(true);
+    column
+}
+
+/// The app's icon, drawn here: a program run outside its bundle has none.
+fn icon() -> Option<Retained<NSImage>> {
+    let png = crate::icon::app(2 * ICON)?.encode_png().ok()?;
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))?;
+    image.setSize(NSSize::new(ICON as f64, ICON as f64));
+    Some(image)
+}
+
+/// Small grey text, broken into lines as wide as the controls.
+fn small(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    let note = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
+    note.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    note.setSelectable(false);
+    note.setPreferredMaxLayoutWidth(CONTROLS);
+    note
 }
 
 /// Makes the controls, and keeps what they do.
@@ -649,9 +697,10 @@ struct Contents {
     /// How many desktops it lists.
     desktops: usize,
     tabs: Retained<NSTabViewController>,
-    /// What the panel says about itself, a line each, on the first tab, whose form this is.
+    /// What the panel says about itself, a line each, on the general tab, whose form this is.
     panel: Retained<NSTextField>,
     general: Retained<NSGridView>,
+    general_tab: Retained<NSTabViewItem>,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
     background: Choice<Background>,
@@ -682,6 +731,8 @@ impl Contents {
         let t = s.lang.strings();
         let mut make = Maker { mtm, on_change, actions: Vec::new() };
         let item = |title: &str| title.to_string();
+
+        let about = about(mtm, t, &make.button(t.support, Change::Support));
 
         let general = Form::new(mtm);
         // Can be selected, to copy the serial number.
@@ -714,9 +765,6 @@ impl Contents {
         general.under(&make.button(t.edit_settings, Change::OpenFile));
         general.new_group();
         general.note(t.edit_settings_note);
-        general.under(&make.button(t.support, Change::Support));
-        general.new_group();
-        general.note(t.support_note);
 
         let panel = Form::new(mtm);
         let panels = make.choice(panel_items(t, &s.panels), Change::Panel);
@@ -779,10 +827,12 @@ impl Contents {
         replies.under(&codex.sound);
 
         let general_form = general.grid.clone();
+        let general_tab = general.tab(t.settings_general, "gearshape");
         let tabs = NSTabViewController::new(mtm);
         tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
         for tab in [
-            general.tab(t.settings_general, "gearshape"),
+            tab(mtm, &about, t.settings_about, "info.circle"),
+            general_tab.clone(),
             panel.tab(t.settings_panel, "display"),
             floating.tab(t.floating_window, "macwindow"),
             desktops.tab(t.settings_desktops, "rectangle.stack"),
@@ -796,6 +846,7 @@ impl Contents {
             tabs,
             panel: about_panel,
             general: general_form,
+            general_tab,
             language,
             appearance,
             background,
@@ -825,7 +876,7 @@ impl Contents {
         let panel = panel_text(s);
         if self.panel.stringValue() != panel {
             self.panel.setStringValue(&panel);
-            self.fit_first_tab();
+            self.fit_general_tab();
         }
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
@@ -867,10 +918,10 @@ impl Contents {
 }
 
 impl Contents {
-    /// Makes the first tab as tall as its form after a text in it changed, and
+    /// Makes the general tab as tall as its form after a text in it changed, and
     /// the window with it while it shows that tab, its top edge staying where it is.
-    fn fit_first_tab(&self) {
-        let Some(tab) = self.tabs.tabViewItems().firstObject().and_then(|tab| tab.viewController(self.tabs.mtm())) else { return };
+    fn fit_general_tab(&self) {
+        let Some(tab) = self.general_tab.viewController(self.tabs.mtm()) else { return };
         let view = tab.view();
         // Of the form, not the view, which would say what it is now.
         let form = self.general.fittingSize();

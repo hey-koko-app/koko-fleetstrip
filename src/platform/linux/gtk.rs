@@ -116,6 +116,7 @@ libraries! {
         fn gdk_window_set_group(window: Object, leader: Object);
         fn gdk_window_get_frame_extents(window: Object, r: *mut Rectangle);
         fn gdk_window_set_shadow_width(window: Object, left: c_int, right: c_int, top: c_int, bottom: c_int);
+        fn gdk_cairo_surface_create_from_pixbuf(pixbuf: Object, scale: c_int, window: Object) -> Object;
         fn gdk_event_get_event_type(event: Object) -> c_int;
         fn gdk_event_get_coords(event: Object, x: *mut c_double, y: *mut c_double) -> c_int;
         fn gdk_event_get_root_coords(event: Object, x: *mut c_double, y: *mut c_double) -> c_int;
@@ -208,8 +209,10 @@ libraries! {
         fn gtk_label_set_line_wrap(label: Object, on: c_int);
         fn gtk_label_set_max_width_chars(label: Object, n: c_int);
         fn gtk_label_set_xalign(label: Object, x: f32);
+        fn gtk_label_set_justify(label: Object, how: c_int);
         fn gtk_label_set_selectable(label: Object, on: c_int);
         fn gtk_label_set_attributes(label: Object, attributes: Object);
+        fn gtk_image_new_from_surface(surface: Object) -> Object;
         fn gtk_file_chooser_widget_new(action: c_int) -> Object;
         fn gtk_file_chooser_set_filename(chooser: Object, name: *const c_char) -> c_int;
         fn gtk_file_chooser_get_filename(chooser: Object) -> *mut c_char;
@@ -319,7 +322,7 @@ pub fn start() -> Result<(), String> {
 }
 
 /// A picture as GTK takes it. It stays as long as the program.
-fn pixbuf(p: tiny_skia::Pixmap) -> Object {
+pub fn pixbuf(p: tiny_skia::Pixmap) -> Object {
     let (w, h) = (p.width() as c_int, p.height() as c_int);
     let straight: Vec<u8> = p.pixels().iter().flat_map(|p| {
         let c = p.demultiply();

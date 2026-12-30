@@ -5,6 +5,12 @@
 use crate::config::{Appearance, Background, FontSettings, Language, Orientation, ReplySettings, WindowKind};
 use crate::i18n::{Lang, Strings};
 
+/// Which FleetStrip this is.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How large the app's icon is on the tab about it, in points.
+pub const ICON: u32 = 96;
+
 /// Where to leave a tip for FleetStrip. Nothing in it depends on one.
 pub const SPONSOR: &str = "https://github.com/sponsors/zhengxwen";
 

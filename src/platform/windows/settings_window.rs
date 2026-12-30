@@ -11,7 +11,7 @@ use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientatio
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, Script, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -31,8 +31,8 @@ use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, DDC_DISABLE_ALL, S
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetCapture, GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST, CreateDialogIndirectParamW, CreateIconFromResourceEx,
-    CreateWindowExW, DLGTEMPLATE, DS_CONTROL, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, GetCursorPos, GetDlgCtrlID, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, HWND_TOP, IDCANCEL, IsDialogMessageW, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    CreateWindowExW, DLGTEMPLATE, DS_CONTROL, DestroyIcon, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_USERDATA, GetCursorPos, GetDlgCtrlID, GetWindowLongPtrW, GetWindowTextLengthW,
+    GetWindowTextW, HICON, HWND_TOP, IDCANCEL, IsDialogMessageW, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
     WM_ACTIVATE, WM_ACTIVATEAPP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_HSCROLL, WM_NOTIFY, WM_SETFONT, WM_SETICON, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS,
     WS_EX_CONTROLPARENT, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
@@ -57,6 +57,11 @@ const STYLE: u32 = WS_POPUP | WS_CAPTION | WS_SYSMENU;
 const SLIDER_AT: u32 = 0x400;
 /// SS_NOPREFIX: an & is one.
 const PLAIN: u32 = 0x80;
+/// SS_CENTER, and SS_ICON with SS_REALSIZEIMAGE: an icon as large as it is, whatever its size.
+const CENTERED: u32 = 0x1;
+const PICTURE: u32 = 0x3 | 0x800;
+/// STM_SETICON.
+const SET_PICTURE: u32 = 0x170;
 
 type OnChange = Rc<dyn Fn(Change)>;
 
@@ -334,13 +339,15 @@ struct Contents {
     lang: Lang,
     scale: f64,
     fonts: [HFONT; 2],
+    /// The app's icon on the tab about it.
+    icon: HICON,
     tabs: HWND,
     pages: Vec<HWND>,
     /// The size in pixels the window has room for inside.
     size: (i32, i32),
     acts: Vec<Act>,
-    /// What the panel says about itself, a line each, on the first tab.
-    about: HWND,
+    /// What the panel says about itself, a line each, on the general tab.
+    panel: HWND,
     language: Choice<Language>,
     appearance: Choice<Appearance>,
     background: Choice<Background>,
@@ -375,6 +382,7 @@ impl Drop for Contents {
             for font in self.fonts {
                 DeleteObject(font);
             }
+            DestroyIcon(self.icon);
         }
     }
 }
@@ -439,10 +447,28 @@ impl Contents {
         let item = |title: &str| title.to_string();
         let mut tallest = 0.0f64;
 
+        // About FleetStrip, in the middle, one under the other: its icon, name and version, and where to leave a tip.
+        let mut f = Form { page: form(t.settings_about), k: scale, font: fonts[1], y: MARGIN, on_change, acts: &mut acts, number: &number };
+        let (across, side) = (LABELS + CONTROLS, ICON as f64);
+        let icon = icon(px(side) as u32);
+        let picture = f.control("STATIC", "", PICTURE, (MARGIN + (across - side) / 2.0, f.y, side, side));
+        send(picture, SET_PICTURE, icon as usize, 0);
+        f.next(side + 6.0);
+        f.control("STATIC", "FleetStrip", PLAIN | CENTERED, (MARGIN, f.y, across, HEIGHT));
+        f.next(HEIGHT);
+        f.font = font;
+        f.control("STATIC", &(t.version)(VERSION), PLAIN | CENTERED, (MARGIN, f.y, across, HEIGHT));
+        f.next(LINE + GROUP);
+        let support = f.control("BUTTON", t.support, WS_TABSTOP, (MARGIN + (across - CONTROL) / 2.0, f.y, CONTROL, BUTTON));
+        let change = on_change.clone();
+        f.on(support, 0, move || change(Change::Support));
+        f.next(LINE);
+        f.control("STATIC", t.support_note, PLAIN | CENTERED, (MARGIN + (across - CONTROLS) / 2.0, f.y, CONTROLS, 34.0));
+
         let mut f = Form { page: form(t.settings_general), k: scale, font, y: MARGIN, on_change, acts: &mut acts, number: &number };
         f.label(t.settings_panel, t);
         // Can be selected, to copy the serial number.
-        let about = f.control("EDIT", "", (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32, (MARGIN + LABELS, f.y + 4.0, CONTROLS, 52.0));
+        let panel = f.control("EDIT", "", (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32, (MARGIN + LABELS, f.y + 4.0, CONTROLS, 52.0));
         f.next(52.0 + 14.0);
         f.label(t.language, t);
         let mut languages = vec![(Language::Auto, item(t.match_system))];
@@ -462,8 +488,6 @@ impl Contents {
         let login = f.toggle(t.start_at_login, Change::StartAtLogin);
         f.button(t.edit_settings, Change::OpenFile);
         f.note(t.edit_settings_note, 34.0);
-        f.button(t.support, Change::Support);
-        f.note(t.support_note, 34.0);
         tallest = tallest.max(f.y);
 
         let mut f = Form { page: form(t.settings_panel), k: scale, font, y: MARGIN, on_change, acts: &mut acts, number: &number };
@@ -561,11 +585,12 @@ impl Contents {
             lang: s.lang,
             scale,
             fonts,
+            icon,
             tabs,
             pages,
             size,
             acts,
-            about,
+            panel,
             language,
             appearance,
             background,
@@ -597,7 +622,7 @@ impl Contents {
 
     fn show(&self, s: &Status) {
         let t = self.lang.strings();
-        say(self.about, &panel_text(s).join("\r\n"));
+        say(self.panel, &panel_text(s).join("\r\n"));
         self.language.select(&s.language);
         self.appearance.select(&s.appearance);
         self.background.select(&s.background);
@@ -833,16 +858,20 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
     }
 }
 
-/// Gives the window the app's icon, for its title and the taskbar.
+/// Gives the window the app's icon, for its title and the taskbar. It stays as long as the program.
 fn set_icon(window: HWND) {
-    /// The version of icons `CreateIconFromResourceEx` takes, which may be PNG files.
-    const VERSION: u32 = 0x0003_0000;
     for (which, side) in [(0, 32), (1, 128)] {
-        let Some(png) = crate::icon::app(side).and_then(|p| p.encode_png().ok()) else { continue };
-        // SAFETY: a PNG file of the length said. The icon stays as long as the program.
-        let icon = unsafe { CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, VERSION, 0, 0, 0) };
-        send(window, WM_SETICON, which, icon as isize);
+        send(window, WM_SETICON, which, icon(side) as isize);
     }
+}
+
+/// The app's icon, `side` pixels wide and high; null if it cannot be made.
+fn icon(side: u32) -> HICON {
+    /// The version of icons `CreateIconFromResourceEx` takes, which may be PNG files.
+    const FORMAT: u32 = 0x0003_0000;
+    let Some(png) = crate::icon::app(side).and_then(|p| p.encode_png().ok()) else { return null_mut() };
+    // SAFETY: a PNG file of the length said.
+    unsafe { CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, FORMAT, 0, 0, 0) }
 }
 
 pub struct SettingsWindow {
@@ -932,6 +961,7 @@ impl SettingsWindow {
 mod tests {
     use super::*;
     use crate::settings_window::status;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetDlgItem;
 
     #[test]
     fn what_is_set_in_it_is_told() {
@@ -949,7 +979,7 @@ mod tests {
         assert!(is_visible(w.state.window.get()) && is_visible(c.pages[0]) && !is_visible(c.pages[1]));
         // Bringing it up to date tells of nothing.
         assert_eq!(took(), []);
-        assert!(words(c.about).contains("4250315A"));
+        assert!(words(c.panel).contains("4250315A"));
         assert_eq!(send(c.appearance.window, CB_GETCURSEL, 0, 0), 2);
         // The Mac's fonts give way to those in use here.
         let latin = send(c.latin.window, CB_GETCURSEL, 0, 0) as usize;
@@ -965,30 +995,36 @@ mod tests {
             send(control, CB_SETCURSEL, i, 0);
             tells(page, control, CBN_SELCHANGE);
         };
-        choose(0, c.language.window, 1);
-        choose(0, c.appearance.window, 1);
-        choose(0, c.background.window, 1);
+        // The tab about FleetStrip comes first.
+        // SAFETY: a page of our own.
+        let made = [1002, 1003, 1004].map(|number| unsafe { GetDlgItem(c.pages[0], number) });
+        assert_eq!(made.map(words), ["FleetStrip".to_string(), format!("版本 {VERSION}"), "赞助 FleetStrip…".to_string()]);
+        tells(0, made[2], 0);
+        assert_eq!(took(), [Change::Support]);
+        choose(1, c.language.window, 1);
+        choose(1, c.appearance.window, 1);
+        choose(1, c.background.window, 1);
         assert_eq!(took(), [Change::Language(Language::of(Lang::ALL[0])), Change::Appearance(Appearance::Light), Change::Background(Background::Auto)]);
         let last = c.latin.values.borrow().len() - 1;
-        choose(0, c.latin.window, last);
+        choose(1, c.latin.window, last);
         assert_eq!(took(), [Change::Font(Script::Latin, None)]);
-        choose(1, c.panels.window, 1);
+        choose(2, c.panels.window, 1);
         assert_eq!(took(), [Change::Panel("0416:5408".into())]);
         // The slider goes by its steps, and tells each once.
         for at in [62, 61, 48] {
             send(c.slider, TBM_SETPOS, 1, at);
-            send(c.pages[1], WM_HSCROLL, 0, c.slider as isize);
+            send(c.pages[2], WM_HSCROLL, 0, c.slider as isize);
         }
         assert_eq!((took(), words(c.percent)), (vec![Change::Brightness(60), Change::Brightness(50)], "50%".to_string()));
         check(c.rotate, true);
-        tells(1, c.rotate, 0);
+        tells(2, c.rotate, 0);
         assert_eq!(took(), [Change::Rotate(true)]);
-        choose(2, c.window.window, 2);
-        choose(2, c.window_opacity.window, 1);
+        choose(3, c.window.window, 2);
+        choose(3, c.window_opacity.window, 1);
         assert_eq!(took(), [Change::Window(WindowKind::Square), Change::WindowOpacity(75)]);
 
         check(c.codex[1], true);
-        tells(4, c.codex[1], 0);
+        tells(5, c.codex[1], 0);
         assert_eq!(took(), [Change::Codex(ReplySettings { notify: false, sound: true })]);
 
         // The desktops: which take turns, their order, and names but for FleetStrip's own.
@@ -997,8 +1033,8 @@ mod tests {
         d.set_turns(1, true);
         assert_eq!(took(), [Change::Rotating(1, true)]);
         d.choose(2);
-        tells(3, d.up, 0);
-        tells(3, d.delete, 0);
+        tells(4, d.up, 0);
+        tells(4, d.delete, 0);
         assert_eq!((took(), d.chosen()), (vec![Change::MoveDesktop(2, -1), Change::DeleteDesktop(1)], Some(1)));
         let typed = |i: i32, name: &str| {
             let mut name = wide(name);
@@ -1007,7 +1043,7 @@ mod tests {
                 let mut told: NMLVDISPINFOW = std::mem::zeroed();
                 told.hdr = NMHDR { hwndFrom: d.list, idFrom: 0, code: LVN_ENDLABELEDITW };
                 told.item = LVITEMW { iItem: i, pszText: name.as_mut_ptr(), ..Default::default() };
-                send(c.pages[3], WM_NOTIFY, 0, &raw const told as isize);
+                send(c.pages[4], WM_NOTIFY, 0, &raw const told as isize);
             }
         };
         typed(2, " 天气 ");
@@ -1016,7 +1052,7 @@ mod tests {
         assert_eq!(took(), [Change::RenameDesktop(2, "天气".into())]);
 
         // It follows what is changed elsewhere, on the tab it is on.
-        c.turn_to(3);
+        c.turn_to(4);
         s.desktops.push("New".into());
         (s.builtin, s.rotating) = (vec![true, true, false, false], vec![true; 4]);
         s.brightness = 40;
@@ -1027,7 +1063,7 @@ mod tests {
         s.lang = Lang::En;
         w.show(&s);
         let c = w.state.contents().unwrap();
-        assert!(c.lang == Lang::En && is_visible(c.pages[3]) && !is_visible(c.pages[0]));
+        assert!(c.lang == Lang::En && is_visible(c.pages[4]) && !is_visible(c.pages[0]));
         send(w.state.window.get(), WM_COMMAND, IDCANCEL as usize, 0);
         assert!(!is_visible(w.state.window.get()));
         assert_eq!(took(), []);

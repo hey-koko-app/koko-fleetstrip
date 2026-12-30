@@ -1,18 +1,18 @@
 //! Draws one picture to a PNG without touching the panel, to check the layout:
 //!
 //! ```text
-//! fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square]
+//! fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|demo-seasons|busy|many|few|calibration|square|demo-square]
 //!                             [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N]
 //!                             [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT]
-//!                             [--background none|auto|spring|summer|autumn|winter]
+//!                             [--background none|auto|spring|summer|autumn|winter] [--at SECONDS]
 //! fleetstrip snapshot OUT.png widget KIND|all [--size COLSxROWS] [--lang …] [--appearance …] [--scale N]
 //! ```
 //!
 //! "local" and "live" use real readings (live also reads the fleet) and the
 //! desktop shown as the settings file has it, or the one `--desktop` names,
-//! with real weather and quotes if they show any. "demo", "demo-local" and "demo-widgets" are made of fixed sample data
-//! only, in the default layouts or (demo-widgets) one with the widgets of
-//! other kinds, for the README; the others mix this Mac's readings with invented
+//! with real weather and quotes if they show any. "demo", "demo-local", "demo-widgets" and "demo-seasons" are made of
+//! fixed sample data only, in the default layouts or one with the widgets of other kinds (demo-widgets) or with room
+//! for a background to be seen (demo-seasons), for the README; the others mix this Mac's readings with invented
 //! machines. "square" and "demo-square" draw the floating window's square
 //! picture. `--scale` draws at that many pixels per unit, as the floating
 //! window does. `--vertical` draws the panel's picture standing, 400 x 1920, as
@@ -20,7 +20,7 @@
 //! `--panel` draws the picture of a panel of that many pixels, such as
 //! 1280x480, with the layout it has or is fitted for it.
 //! `--background` has a season behind the cards, as it is a while after it
-//! came on; left out, "local", "live" and "square" have what the settings file
+//! came on, or `--at` so many seconds after; left out, "local", "live" and "square" have what the settings file
 //! says, and the others none. `--edit` adds what the layout editor shows. Language, appearance and
 //! orientation default to the settings file.
 //!
@@ -49,12 +49,13 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--background none|auto|spring|summer|autumn|winter] [--size COLSxROWS]";
+    let usage = "fleetstrip snapshot OUT.png [local|live|demo|demo-local|demo-widgets|demo-seasons|busy|many|few|calibration|square|demo-square|widget KIND|all] [--lang en|zh-Hans|zh-Hant|ja|ko] [--appearance light|dark] [--scale N] [--vertical|--horizontal] [--edit] [--desktop NAME] [--panel WIDTHxHEIGHT] [--background none|auto|spring|summer|autumn|winter] [--at SECONDS] [--size COLSxROWS]";
     let settings = Store::open().current;
     let (mut language, mut appearance) = (settings.language, settings.appearance);
     let mut scale = 1.0f32;
     let mut vertical = settings.display.orientation == Orientation::Vertical;
     let mut background: Option<Background> = None;
+    let mut at = 40.0f64;
     let mut edit = false;
     let mut desktop_name: Option<String> = None;
     let mut size: Option<[u8; 2]> = None;
@@ -91,6 +92,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     _ => return Err(usage.into()),
                 });
             }
+            "--at" => at = it.next().and_then(|v| v.parse().ok()).filter(|v: &f64| v.is_finite()).ok_or(usage)?,
             "--vertical" => vertical = true,
             "--edit" => edit = true,
             "--horizontal" => vertical = false,
@@ -145,7 +147,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             local = sample.local.clone();
             now = sample.now;
         }
-        "demo" | "demo-square" | "demo-widgets" => {
+        "demo" | "demo-square" | "demo-widgets" | "demo-seasons" => {
             local = sample.local.clone();
             history = sample.history.clone();
             fleet = Some(sample.fleet.clone());
@@ -226,6 +228,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let items = match mode {
         "demo-widgets" => showcase(board),
+        "demo-seasons" => roomy(board),
         m if m.starts_with("demo") => crate::layout::default_layout(board, if answers { Preset::Fleet } else { Preset::Alone }),
         _ => desktops[shown].get(board),
     };
@@ -277,7 +280,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let background = background.unwrap_or(if matches!(mode, "local" | "live" | "square") { settings.background } else { Background::Plain });
     let season = background.season(Season::now);
     canvas.set_theme(Theme::on(appearance, season.is_some()));
-    canvas.set_scene(season, 40.0);
+    canvas.set_scene(season, at);
     // Sample pictures in the default fonts, so that they come out the same on any Mac.
     canvas.set_fonts(if demo { &defaults } else { &settings.font }, lang);
     // The first picture or frame of each media widget, read now, for a panel in its pixels.
@@ -826,6 +829,22 @@ fn showcase(board: Board) -> Vec<Placed> {
         ],
         Board::Square => vec![p(Claude, [0, 0], [4, 2]), p(weather, [0, 2], [2, 2]), p(stocks, [2, 2], [2, 2])],
         Board::Panel(_) => crate::layout::refit(board.model(), &showcase(board.model()), board),
+    }
+}
+
+/// A layout with a few widgets at the sides, and room between them for a background to be seen.
+fn roomy(board: Board) -> Vec<Placed> {
+    let p = Placed::new;
+    match board {
+        Board::Strip => vec![
+            p(Widget::Clock, [0, 0], [4, 4]),
+            p(Widget::ClaudeUsage, [4, 2], [4, 2]),
+            p(Kind::Weather.widget(), [16, 0], [4, 2]),
+            p(Widget::Stocks { symbols: Vec::new() }, [16, 2], [4, 2]),
+        ],
+        Board::Standing => vec![p(Widget::Clock, [0, 0], [4, 4]), p(Kind::Weather.widget(), [0, 18], [4, 2])],
+        Board::Square => vec![p(Widget::Clock, [0, 0], [4, 2])],
+        Board::Panel(_) => crate::layout::refit(board.model(), &roomy(board.model()), board),
     }
 }
 

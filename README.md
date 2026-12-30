@@ -23,7 +23,7 @@ you run, such as a cluster of NVIDIA DGX Sparks.
   or with a swipe on the floating window, or taking turns every few minutes.
 - **The seasons behind it all**, if you like: cherry petals, fireflies, maple
   leaves or snow drift by behind frosted cards, in the season it is or the one
-  you choose. See [Backgrounds](docs/guide.md#backgrounds).
+  you choose.
 - **On your screen too**: a floating window shows the same picture, or a square
   of widgets, and works without a panel.
 - **On Windows and Linux as well**, with the same menu, floating window, layout
@@ -36,6 +36,19 @@ you run, such as a cluster of NVIDIA DGX Sparks.
   air quality, stocks, Claude and Codex usage, and a clock's city it does not
   know.
 - **English, 简体中文, 繁體中文, 日本語 and 한국어, light and dark.**
+
+## Backgrounds that move with the seasons
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/backgrounds-light.webp">
+  <img src="docs/images/backgrounds-dark.webp" alt="The four seasons moving slowly behind the widgets: cherry blossoms and falling petals, fireflies or clouds, maple leaves, and snow" width="75%">
+</picture>
+
+<sub>Spring, summer, autumn and winter, from the top, at the pace they move on the panel. Sample data.</sub>
+
+Choose one in **Settings… ▸ General ▸ Background**, or **Match the Season** to
+have the one it is. Each has a dark and a light look, and it is off until you
+choose it. [More about backgrounds](docs/guide.md#backgrounds).
 
 ## Widgets
 

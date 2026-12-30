@@ -17,11 +17,12 @@ cargo run --release -- snapshot out.png widget cpu --size 4x4  # one widget alon
 
 `fleetstrip snapshot OUT.png MODE` draws one picture without a panel.
 
-Modes: `local`, `live`, `demo`, `demo-local`, `demo-widgets`, `busy`, `many`,
+Modes: `local`, `live`, `demo`, `demo-local`, `demo-widgets`, `demo-seasons`, `busy`, `many`,
 `few`, `calibration`, and `square` and `demo-square` for the floating window's
 square. `local` and `live` use the desktop the settings file shows (and read
 real weather and quotes if it shows any); the `demo` modes use fixed sample data
-in the default layouts, or for `demo-widgets` a layout of the other widgets.
+in the default layouts, or for `demo-widgets` a layout of the other widgets, and
+for `demo-seasons` one with room for a background to be seen.
 
 `widget KIND` draws one widget alone with the sample data, cut out to its card
 on a transparent picture. KIND is its name in the settings file (`cpu`,
@@ -37,7 +38,8 @@ Options:
   layout it has or is fitted for it.
 - `--background spring` has a season behind the cards (or `none`, `auto`,
   `summer`, `autumn`, `winter`); left out, `local`, `live` and `square` have what
-  the settings file says, and the others none.
+  the settings file says, and the others none. `--at 60` draws it as it is so
+  many seconds after it came on.
 - `--edit` adds what the layout editor shows.
 - `--desktop NAME` draws that desktop of the settings file, for `local` and `live`.
 - `--size 4x2` draws a single widget at that many columns and rows; left out,
@@ -49,7 +51,8 @@ and light only, and from `make-icon`, the app icon at 256 pixels. The picture
 in the media widget is drawn by the snapshot itself, so no photograph is
 needed. They are kept as lossless WebP, about half the size of PNG, made with
 `cwebp` (`brew install webp`); the seasons in the guide, large that way, at
-quality 90:
+quality 90. The seasons in the READMEs move: `scripts/seasons-pictures.sh`
+draws them, from the `demo-seasons` mode.
 
 ```sh
 out=$(mktemp -d)

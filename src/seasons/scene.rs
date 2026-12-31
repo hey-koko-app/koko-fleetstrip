@@ -35,6 +35,24 @@ pub fn stirs(season: Season) -> bool {
     season == Season::Spring
 }
 
+/// What something small could sit on in the scene of `season`: its left and right
+/// ends, not steep, along the upper edge.
+pub fn perches(season: Season, (width, height): (f32, f32)) -> Vec<((f32, f32), (f32, f32))> {
+    if season != Season::Spring {
+        return Vec::new();
+    }
+    let mut limbs = Vec::new();
+    for t in trees(width) {
+        grow(&mut limbs, &mut Vec::new(), t.from, t.dir, t.long, t.thick, &mut t.seed.clone());
+    }
+    let ends = limbs.into_iter().map(|(a, b, thick)| (if a.0 < b.0 { (a, b) } else { (b, a) }, thick));
+    let firm = ends.filter(|((a, b), thick)| {
+        let inside = a.0 > 0.0 && b.0 < width && a.1.min(b.1) > 0.0 && a.1.max(b.1) < height;
+        inside && *thick > 3.0 && b.0 - a.0 > 20.0 && (b.1 - a.1).abs() < 0.6 * (b.0 - a.0)
+    });
+    firm.map(|((a, b), thick)| ((a.0, a.1 - thick / 2.0), (b.0, b.1 - thick / 2.0))).collect()
+}
+
 /// Draws what stirs in its place, `t` seconds on, over the still part: as much
 /// of it as `open` lets show, a byte for each pixel, or all of it.
 pub fn stirring(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32, t: f64, open: Option<&[u8]>) {
@@ -131,6 +149,15 @@ struct Tree {
     long: f32,
     thick: f32,
     seed: u32,
+}
+
+/// Where the branches of cherry trees come in on a picture `w` units wide: from the right, the left and the top.
+fn trees(w: f32) -> [Tree; 3] {
+    [
+        Tree { from: (w + 10.0, 30.0), dir: 2.92, long: 620.0, thick: 11.0, seed: 7 },
+        Tree { from: (-10.0, 14.0), dir: 0.2, long: 470.0, thick: 9.0, seed: 91 },
+        Tree { from: (w * 0.56, -12.0), dir: 0.9, long: 230.0, thick: 6.0, seed: 40 },
+    ]
 }
 
 /// Part of a branch: from, to, and how thick.
@@ -297,7 +324,7 @@ impl Brush<'_> {
 
     /// The branches of cherry trees, bare: `blossoms` are on them.
     fn branches(&mut self, wood: Rgba) {
-        for limb in self.trees() {
+        for limb in trees(self.w) {
             let (mut limbs, mut n) = (Vec::new(), limb.seed);
             grow(&mut limbs, &mut Vec::new(), limb.from, limb.dir, limb.long, limb.thick, &mut n);
             for (from, to, thick) in limbs {
@@ -312,16 +339,6 @@ impl Brush<'_> {
         }
     }
 
-    /// Where the branches come in: from the right, the left and the top.
-    fn trees(&self) -> [Tree; 3] {
-        let w = self.w;
-        [
-            Tree { from: (w + 10.0, 30.0), dir: 2.92, long: 620.0, thick: 11.0, seed: 7 },
-            Tree { from: (-10.0, 14.0), dir: 0.2, long: 470.0, thick: 9.0, seed: 91 },
-            Tree { from: (w * 0.56, -12.0), dir: 0.9, long: 230.0, thick: 6.0, seed: 40 },
-        ]
-    }
-
     /// The blossoms on the branches, in three colours, the deepest at the back,
     /// stirred by a light breeze: it runs along a branch, moves its end more
     /// than where it comes in, and each blossom a little in its own way.
@@ -332,7 +349,7 @@ impl Brush<'_> {
         };
         // The breeze comes and goes.
         let strength = 0.7 + 0.3 * swing(t, 1.3, 0.0);
-        for tree in self.trees() {
+        for tree in trees(self.w) {
             let (mut tips, mut n) = (Vec::new(), tree.seed);
             grow(&mut Vec::new(), &mut tips, tree.from, tree.dir, tree.long, tree.thick, &mut n);
             for (layer, c) in colors.into_iter().enumerate() {
@@ -596,6 +613,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn there_are_branches_to_sit_on_in_spring_only() {
+        for size in [(1920.0, 400.0), (400.0, 1920.0), (1164.0, 400.0)] {
+            let found = perches(Season::Spring, size);
+            assert!(!found.is_empty() && found.iter().all(|(a, b)| a.0 < b.0 && b.0 < size.0 && a.1.max(b.1) < size.1), "{size:?}");
+        }
+        assert!(perches(Season::Winter, (1920.0, 400.0)).is_empty());
     }
 
     #[test]

@@ -74,6 +74,17 @@ impl Lang {
         preferred.iter().find_map(|t| Lang::from_tag(t.as_ref())).unwrap_or(Lang::En)
     }
 
+    /// Its name in the settings file.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::ZhHans => "zh-Hans",
+            Lang::ZhHant => "zh-Hant",
+            Lang::Ja => "ja",
+            Lang::Ko => "ko",
+        }
+    }
+
     /// The language's own name, as shown where the language is chosen.
     pub fn native_name(self) -> &'static str {
         match self {
@@ -385,6 +396,10 @@ pub struct Strings {
     pub panel_none: &'static str,
     pub settings_desktops: &'static str,
     pub settings_notifications: &'static str,
+    /// Why a plugin does not run: it is made for another FleetStrip, something about it is wrong, or it ended too often.
+    pub plugin_other_version: &'static str,
+    pub plugin_broken: fn(&str) -> String,
+    pub plugin_ended: &'static str,
     pub show_calibration: &'static str,
     pub orientation: &'static str,
     pub horizontal: &'static str,
@@ -1049,6 +1064,9 @@ pub static EN: Strings = Strings {
     support: "Support FleetStrip…",
     support_note: "FleetStrip is free. If you like it, you can leave a tip through GitHub Sponsors.",
     start_at_login: "Start at login",
+    plugin_other_version: "Needs another version of FleetStrip",
+    plugin_broken: |why| format!("Cannot be run: {why}"),
+    plugin_ended: "It keeps ending by itself and is left alone. Turn it off and on to try again.",
     setup_title: "Install FleetStrip?",
     setup_message: |dir| format!("It goes to {dir}, for you alone, and into the Start menu. Settings you have stay as they are."),
     setup_install: "Install",
@@ -1585,6 +1603,9 @@ pub static ZH_HANS: Strings = Strings {
     support: "赞助 FleetStrip…",
     support_note: "FleetStrip 免费使用。喜欢的话，可以通过 GitHub Sponsors 打赏。",
     start_at_login: "登录时自动启动",
+    plugin_other_version: "需要其他版本的 FleetStrip",
+    plugin_broken: |why| format!("无法运行：{why}"),
+    plugin_ended: "它多次自行退出，已停止尝试。关掉再打开可以重试。",
     setup_title: "安装 FleetStrip？",
     setup_message: |dir| format!("安装到 {dir}，只供你自己使用，并加入“开始”菜单。已有的设置保持不变。"),
     setup_install: "安装",
@@ -2115,6 +2136,9 @@ pub static ZH_HANT: Strings = Strings {
     support: "贊助 FleetStrip…",
     support_note: "FleetStrip 免費使用。喜歡的話，可以透過 GitHub Sponsors 贊助。",
     start_at_login: "登入時自動啟動",
+    plugin_other_version: "需要其他版本的 FleetStrip",
+    plugin_broken: |why| format!("無法執行：{why}"),
+    plugin_ended: "它多次自行結束，已停止嘗試。關閉再開啟可以重試。",
     setup_title: "安裝 FleetStrip？",
     setup_message: |dir| format!("安裝到 {dir}，只供你自己使用，並加入「開始」功能表。已有的設定保持不變。"),
     setup_install: "安裝",

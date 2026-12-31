@@ -116,9 +116,20 @@ impl Chroma {
 /// only if the picture would have more than `most` bytes, the last step being
 /// good enough unless it exceeds what the panel accepts.
 pub fn jpeg(rgba: &[u8], width: u32, height: u32, chroma: Chroma, most: usize) -> Option<Vec<u8>> {
+    jpeg_near(rgba, width, height, chroma, most, &mut 0)
+}
+
+/// The qualities tried, the best first.
+const QUALITIES: [u8; 5] = [95, 90, 85, 75, 60];
+
+/// The same for one of many pictures alike that follow each other fast: only the
+/// first is tried at every quality. `from` is where to begin, for the next one.
+pub fn jpeg_near(rgba: &[u8], width: u32, height: u32, chroma: Chroma, most: usize, from: &mut usize) -> Option<Vec<u8>> {
     let mut last = None;
-    for q in [95, 90, 85, 75, 60] {
+    for (i, &q) in QUALITIES.iter().enumerate().skip(*from) {
         let out = encode_moz(rgba, width, height, q, chroma)?;
+        // With much room to spare, a better one may do next time.
+        *from = if out.len() < most / 10 * 6 { i.saturating_sub(1) } else { i };
         let enough = out.len() <= most;
         last = Some(out).filter(|o| o.len() < MAX_JPEG);
         if enough && last.is_some() {
@@ -150,6 +161,25 @@ fn encode_moz(rgba: &[u8], width: u32, height: u32, quality: u8, chroma: Chroma)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_alike_are_tried_at_one_quality_only() {
+        // Noise, which is large at any quality.
+        let mut n = 7u32;
+        let rgba: Vec<u8> = (0..128 * 64 * 4).map(|_| { n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (n >> 24) as u8 }).collect();
+        let sizes: Vec<usize> = QUALITIES.iter().map(|&q| encode_moz(&rgba, 128, 64, q, Chroma::Half).unwrap().len()).collect();
+        let most = (sizes[2] + sizes[3]) / 2;
+        let mut from = 0;
+        assert_eq!(jpeg_near(&rgba, 128, 64, Chroma::Half, most, &mut from).unwrap().len(), sizes[3]);
+        assert_eq!(from, 3);
+        // The next one like it at once; one that is much smaller gets better again.
+        assert_eq!(jpeg_near(&rgba, 128, 64, Chroma::Half, most, &mut from).unwrap().len(), sizes[3]);
+        let grey = vec![128; rgba.len()];
+        jpeg_near(&grey, 128, 64, Chroma::Half, most, &mut from).unwrap();
+        assert_eq!(from, 2);
+        // The least good one is taken even if it is too large still.
+        assert_eq!(jpeg_near(&rgba, 128, 64, Chroma::Half, 10, &mut from).unwrap().len(), sizes[4]);
+    }
 
     #[test]
     fn rotation_and_padding() {

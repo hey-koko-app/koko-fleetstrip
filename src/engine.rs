@@ -19,9 +19,10 @@ use crate::output;
 use crate::panel::models::{Encoding, Identity, Pace};
 use crate::panel::{self, Found, MAX_JPEG, Panel, PanelError};
 use crate::platform;
+use crate::plugins::{self, Heard, Offered, Stage};
 use crate::render::Canvas;
 use crate::screens::{self, EditView};
-use crate::seasons::Season;
+use crate::seasons::{Season, scene};
 use crate::theme::{Mode, Theme};
 use crate::timefmt::LocalTime;
 use crate::widgets::Data;
@@ -94,6 +95,8 @@ pub struct Status {
     /// Which desktops are FleetStrip's own, which cannot be deleted.
     pub builtin: Vec<bool>,
     pub codex: ReplySettings,
+    /// The plugins installed.
+    pub plugins: Vec<Offered>,
 }
 
 /// Claude Code sessions or Codex threads that just replied, and what to do about it besides the widget.
@@ -163,6 +166,10 @@ enum Command {
     MoveDesktop(usize, i32),
     /// Deletes the desktop at this place, unless it is one of FleetStrip's own.
     DeleteDesktop(usize),
+    /// Turns the plugin of this ID on or off.
+    Plugin(String, bool),
+    /// What a plugin said, by the number of its run.
+    Heard(u64, Heard),
     Stop,
 }
 
@@ -180,10 +187,12 @@ impl Engine {
         on_reply: impl Fn(Replies) + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
+        let say = tx.clone();
         let thread = std::thread::Builder::new()
             .name("engine".into())
             .spawn(move || {
-                let mut w = Worker::new(Box::new(on_frame), Box::new(on_reply));
+                let plugins = plugins::Host::new(plugins::folder(), move |run, what| drop(say.send(Command::Heard(run, what))));
+                let mut w = Worker::new(Box::new(on_frame), Box::new(on_reply), plugins);
                 let mut last: Option<Status> = None;
                 let mut report = |w: &Worker| {
                     let s = w.status();
@@ -211,6 +220,7 @@ impl Engine {
                         } else {
                             deadline
                         };
+                        let wake = w.plugins_due().map_or(wake, |due| wake.min(due.max(now)));
                         let redraw = match rx.recv_timeout(wake - now) {
                             Ok(Command::Calibrate(d)) => {
                                 w.calibrate_until = Some(Instant::now() + d);
@@ -305,6 +315,21 @@ impl Engine {
                                 true
                             }
                             Ok(Command::Click(point)) => w.click(point),
+                            Ok(Command::Plugin(id, on)) => {
+                                w.change(|s| {
+                                    s.plugins.retain(|p| *p != id);
+                                    if on {
+                                        s.plugins.push(id);
+                                    }
+                                });
+                                true
+                            }
+                            Ok(Command::Heard(run, Heard::OpenReply)) => w.plugins.may_open(run) && w.open_reply(),
+                            Ok(Command::Heard(run, what)) => {
+                                // Shown with the picture due next, which is now if it has something to show at once.
+                                w.repaint |= w.plugins.heard(run, what) && w.plugins.due().is_none();
+                                false
+                            }
                             Ok(Command::Claude(c)) => {
                                 w.change(|s| s.claude = c);
                                 w.want_feeds();
@@ -449,6 +474,11 @@ impl Engine {
         let _ = self.tx.send(Command::Codex(settings));
     }
 
+    /// Turns the plugin of this ID on or off.
+    pub fn set_plugin(&self, id: String, on: bool) {
+        let _ = self.tx.send(Command::Plugin(id, on));
+    }
+
     /// Keeps the desktops as edited, with the one at `current` chosen.
     pub fn set_desktops(&self, desktops: Vec<Desktop>, current: usize) {
         let _ = self.tx.send(Command::Desktops(desktops, current));
@@ -486,6 +516,10 @@ const WAVE_FRAME: Duration = Duration::from_millis(200);
 /// Eight a second are smooth enough for what falls slowly, and few enough for
 /// the panel to be sent them in full colour resolution, which keeps text sharp.
 const SCENE_FRAME: Duration = Duration::from_millis(125);
+/// The least time between pictures for what plugins show.
+const PLUGIN_FRAME: Duration = Duration::from_millis(38);
+/// How long texts may be elsewhere before plugins are told: many change every second, and move a little.
+const RETELL: Duration = Duration::from_secs(10);
 /// About how long it takes to encode a picture that moves.
 const ENCODING: Duration = Duration::from_millis(4);
 /// How often it is looked which panels are plugged in.
@@ -635,6 +669,16 @@ struct Worker {
     /// In the picture being drawn, only the scene moves: the cards are as last drawn, and when that was.
     scene_only: bool,
     cards_drawn: Instant,
+    plugins: plugins::Host,
+    /// When a picture with what plugins show was last drawn, and whether its colour was at half resolution for their sake.
+    plugins_drawn: Instant,
+    softened: bool,
+    /// The JPEG quality that did for the last of them, by its place among those tried.
+    quality: usize,
+    /// When they were last told where things are.
+    told: Instant,
+    /// The sessions they were told had replied, the last ones last, by their IDs, and whether they are Codex's.
+    told_of: Vec<(String, bool)>,
     ticks: u64,
     /// For checking: every picture sent is also written to this file.
     dump: Option<std::path::PathBuf>,
@@ -642,7 +686,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(on_frame: Box<dyn Fn(Frame) + Send>, on_reply: Box<dyn Fn(Replies) + Send>) -> Self {
+    fn new(on_frame: Box<dyn Fn(Frame) + Send>, on_reply: Box<dyn Fn(Replies) + Send>, plugins: plugins::Host) -> Self {
         let store = Store::open();
         let machines = ssh::Client::new();
         machines.set(&store.current.machines);
@@ -721,6 +765,12 @@ impl Worker {
             scene_since: Instant::now(),
             scene_only: false,
             cards_drawn: Instant::now(),
+            plugins,
+            plugins_drawn: Instant::now(),
+            softened: false,
+            quality: 0,
+            told: Instant::now(),
+            told_of: Vec::new(),
             ticks: 0,
             dump: std::env::var_os("FLEETSTRIP_DUMP").map(Into::into),
             timing: std::env::var_os("FLEETSTRIP_TIMING").is_some(),
@@ -740,6 +790,7 @@ impl Worker {
         w.media.set_fps(w.video_fps());
         w.fit_canvas();
         w.fahrenheit = w.store.current.weather.unit.fahrenheit();
+        w.look_at_plugins();
         w.note_switch();
         w.want_feeds();
         w
@@ -921,8 +972,9 @@ impl Worker {
         let widgets: Vec<Widget> = self.shown_widgets.iter().cloned().chain(lingering).collect();
         let (mut cities, mut symbols, mut places, mut airs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (c, x) = (self.store.current.claude, self.store.current.codex);
-        self.claude_wanted = c.notify || c.sound;
-        self.codex_wanted = x.notify || x.sound;
+        let told = self.plugins.hears_replies();
+        self.claude_wanted = c.notify || c.sound || told;
+        self.codex_wanted = x.notify || x.sound || told;
         (self.usage_wanted, self.codex_usage_wanted) = (false, false);
         let (mut tokens_wanted, mut codex_tokens_wanted) = (false, false);
         for w in widgets {
@@ -1046,8 +1098,18 @@ impl Worker {
         self.desktops = self.store.current.desktops();
         self.season = self.season_shown();
         self.fit_canvas();
+        self.look_at_plugins();
         self.note_switch();
         self.want_feeds();
+    }
+
+    /// Sees which plugins are installed and turned on, and has these run.
+    fn look_at_plugins(&mut self) {
+        let heard = self.plugins.hears_replies();
+        self.repaint |= self.plugins.look(&self.store.current.plugins, self.lang);
+        if self.plugins.hears_replies() != heard {
+            self.want_feeds();
+        }
     }
 
     fn mode(&self) -> Mode {
@@ -1059,11 +1121,12 @@ impl Worker {
         if self.away { None } else { self.store.current.background.season(Season::now) }
     }
 
-    /// Takes the season away when a screen saver starts or the screen is locked, and brings it back after.
+    /// Takes the season, and what plugins show, away when a screen saver starts or the screen is locked, and brings them back after.
     fn note_away(&mut self) {
-        let away = self.store.current.background != Background::Plain && (platform::screen_saver() || platform::screen_locked());
+        let moves = self.store.current.background != Background::Plain || self.plugins.any();
+        let away = moves && (platform::screen_saver() || platform::screen_locked());
         if away != self.away {
-            eprintln!("FleetStrip: {}", if away { "a screen saver runs or the screen is locked; no background" } else { "the background is back" });
+            eprintln!("FleetStrip: {}", if away { "a screen saver runs or the screen is locked; nothing moves" } else { "what moves is back" });
             self.away = away;
             self.season = self.season_shown();
         }
@@ -1118,6 +1181,7 @@ impl Worker {
             rotating: self.desktops.iter().map(|d| d.rotate).collect(),
             builtin: self.desktops.iter().map(|d| d.builtin).collect(),
             codex: s.codex,
+            plugins: self.plugins.offered(&s.plugins, self.lang),
         }
     }
 
@@ -1147,6 +1211,7 @@ impl Worker {
             if self.store.current.language == Language::Auto {
                 self.lang = Language::Auto.resolve();
             }
+            self.look_at_plugins();
         }
         self.sampler.sample();
         let (fleet, counts) = (self.machines.fleet(), self.machines.counts());
@@ -1178,9 +1243,12 @@ impl Worker {
         self.weather_now = self.weather.book();
         self.air_now = self.air.book();
         self.quotes_now = self.stocks.book();
+        let mut new = (0, 0);
         if self.claude_wanted {
             self.claude.leave_out(self.usage.own_pid());
             let replied = self.claude.poll();
+            new.0 = replied.len();
+            self.told_of.extend(replied.iter().map(|s| (s.id.clone(), false)));
             let c = self.store.current.claude;
             if !replied.is_empty() && (c.notify || c.sound) {
                 (self.on_reply)(Replies { sessions: replied, codex: false, notify: c.notify, sound: c.sound });
@@ -1188,11 +1256,19 @@ impl Worker {
         }
         if self.codex_wanted {
             let replied = self.codex.poll();
+            new.1 = replied.len();
+            self.told_of.extend(replied.iter().map(|s| (s.id.clone(), true)));
             let c = self.store.current.codex;
             if !replied.is_empty() && (c.notify || c.sound) {
                 (self.on_reply)(Replies { sessions: replied, codex: true, notify: c.notify, sound: c.sound });
             }
         }
+        if new != (0, 0) {
+            self.plugins.replied(new.0, new.1);
+        }
+        // Those looked at, or no longer new, are done with.
+        let sessions = [self.claude.sessions(), self.codex.sessions()];
+        self.told_of.retain(|(id, codex)| sessions[*codex as usize].iter().any(|s| s.id == *id && s.state == claude::State::Replied));
         let codex_working = self.codex.sessions().iter().any(|s| s.state == claude::State::Working);
         self.codex_usage.tick(self.codex_usage_wanted, codex_working);
         self.codex_tokens_now = self.codex_tokens.stats();
@@ -1212,6 +1288,7 @@ impl Worker {
         self.media.set_fps(self.video_fps());
         self.media_now = self.media.book();
         self.present((sampled - started).as_secs_f64() * 1e3);
+        self.tell_plugins();
         // This picture took its turn among those of the scene.
         if self.scene_paces() {
             self.next_frame = started + SCENE_FRAME;
@@ -1272,13 +1349,80 @@ impl Worker {
 
     /// Whether it sets the pace: nothing moves that wants more pictures than it does.
     fn scene_paces(&self) -> bool {
-        self.scene_moves() && !self.edit_sliding() && !self.sliding() && !self.moving()
+        self.scene_moves() && self.cards_still()
+    }
+
+    /// Whether nothing on the cards moves at full pace, nor the cards themselves.
+    fn cards_still(&self) -> bool {
+        !self.edit_sliding() && !self.sliding() && !self.moving()
     }
 
     /// Whether the cards can stay as last drawn in the next picture: nothing on
     /// them moves, or only a wave, which every other picture is enough for.
     fn cards_stay(&self) -> bool {
-        self.scene_paces() && (!self.waving() || self.cards_drawn.elapsed() < WAVE_FRAME * 3 / 4)
+        self.calibrate_until.is_none()
+            && (self.scene_moves() || self.plugins.any())
+            && self.cards_still()
+            && (!self.waving() || self.cards_drawn.elapsed() < WAVE_FRAME * 3 / 4)
+    }
+
+    /// The picture plugins show something on: the panel's, or the floating
+    /// window's while there is no panel. None while nobody sees it, or it is
+    /// not for them.
+    fn plugins_board(&self) -> Option<Board> {
+        if !self.plugins.any() || self.away || self.edit.is_some() || self.calibrate_until.is_some() {
+            return None;
+        }
+        if self.panel.is_some() {
+            return Some(self.panel_board());
+        }
+        self.shown_layouts().1.first().copied()
+    }
+
+    /// When the next picture is due for what plugins show, or for the colour to be sharp again after they moved.
+    fn plugins_due(&self) -> Option<Instant> {
+        self.plugins_board()?;
+        let still = self.softened && !self.plugins.flows(Instant::now());
+        let due = if still { Some(self.plugins_drawn) } else { self.plugins.due() };
+        due.map(|t| t.max(self.plugins_drawn + PLUGIN_FRAME))
+    }
+
+    /// Tells plugins where things are on the picture they show something on:
+    /// at once when the cards are others, and now and then where texts are.
+    fn tell_plugins(&mut self) {
+        let board = self.plugins_board();
+        if let (Some(board), Some(old)) = (board, self.plugins.stage()) {
+            let same = (self.showing(), board.size()) == (old.desktop, (old.width, old.height)) && self.cards(board) == old.cards;
+            if same && self.told.elapsed() < RETELL {
+                return;
+            }
+        }
+        self.told = Instant::now();
+        self.plugins.set_stage(board.and_then(|b| self.stage(b)));
+    }
+
+    /// The cards on `board`.
+    fn cards(&self, board: Board) -> Vec<plugins::Card> {
+        let items = self.items(board);
+        let cards = layout::arrange(board, &items).into_iter();
+        cards.map(|(p, r)| plugins::Card { widget: p.widget.kind().name(), x: r.x, y: r.y, width: r.w, height: r.h }).collect()
+    }
+
+    /// Where things are on `board`, as last drawn.
+    fn stage(&self, board: Board) -> Option<Stage> {
+        let canvas = match &self.panel {
+            Some(_) => self.canvas.as_ref().ok()?,
+            // The strip at one pixel per unit is drawn on the panel's canvas.
+            None => self.window.as_ref().map(|(_, c)| c).or(self.canvas.as_ref().ok())?,
+        };
+        let mut texts: Vec<[i32; 4]> = canvas.texts().iter().map(|r| [r.x, r.y, r.w, r.h].map(|v| v.round() as i32)).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        let marks = canvas.marks().iter().map(|r| [r.x, r.y, r.w, r.h].map(|v| v.round() as i32)).collect();
+        let (width, height) = board.size();
+        let perches = self.season.map(|s| scene::perches(s, (width as f32, height as f32))).unwrap_or_default();
+        let perches = perches.into_iter().map(|(a, b)| [a.0, a.1, b.0, b.1].map(|v| v.round() as i32)).collect();
+        Some(Stage { width, height, desktop: self.showing(), cards: self.cards(board), texts, marks, perches })
     }
 
     /// The time between pictures while one moves, or None: every `frame_time`
@@ -1304,8 +1448,12 @@ impl Worker {
     fn frame(&mut self) {
         // On time, the next a frame later; behind (the panel was slow), a frame from now.
         let now = Instant::now();
-        let gap = self.frame_gap().unwrap_or(self.frame_time());
-        self.next_frame = if self.next_frame + gap > now { self.next_frame + gap } else { now + gap };
+        let gap = self.frame_gap();
+        // One drawn for a plugin takes no other's turn.
+        if gap.is_none() || now >= self.next_frame {
+            let gap = gap.unwrap_or(self.frame_time());
+            self.next_frame = if self.next_frame + gap > now { self.next_frame + gap } else { now + gap };
+        }
         self.media_now = self.media.book();
         self.scene_only = self.cards_stay();
         // Widgets being edited slide in the floating window; the panel's picture stays as it is.
@@ -1315,6 +1463,10 @@ impl Worker {
             self.present(0.0);
         }
         self.scene_only = false;
+        // On another desktop, what plugins show has to find its place.
+        if self.plugins.stage().is_some_and(|s| s.desktop != self.showing()) {
+            self.tell_plugins();
+        }
         if self.switched.is_some_and(|t| t.elapsed() > TOAST + 2 * self.frame_time()) {
             self.switched = None;
         }
@@ -1329,11 +1481,15 @@ impl Worker {
         if !self.scene_only {
             self.cards_drawn = sampled;
         }
+        self.plugins_drawn = sampled;
+        // While something moves over the cards: neither panel known well takes as many pictures a second in full colour.
+        self.softened = self.panel.is_some() && self.plugins_board().is_some() && self.plugins.flows(sampled);
         let shared = self.draw_window();
         let window_drawn = Instant::now();
         // What the window drew is no picture for a panel that only comes now.
         let shared = !self.connect_if_needed() && shared;
         if self.panel.is_none() {
+            self.plugins.shown(sampled);
             return;
         }
         let draw_start = Instant::now();
@@ -1345,6 +1501,7 @@ impl Worker {
             }
             self.canvas = canvas;
         }
+        self.plugins.shown(sampled);
         let Ok(canvas) = &self.canvas else { return };
         let drawn = Instant::now();
         let Some(identity) = self.panel.as_ref().map(|p| p.identity.clone()) else { return };
@@ -1361,14 +1518,18 @@ impl Worker {
         let (rgba, w, h) = output::turn(rgba, w, h, identity.turn);
         // While a picture moves, colour at half resolution: the panel decodes such
         // pictures twice as fast. Always while a desktop comes in, smooth video or not.
-        let smooth = self.calibrate_until.is_none() && (self.sliding() || (display.smooth_video && self.moving()));
+        let smooth = self.calibrate_until.is_none() && (self.sliding() || self.softened || (display.smooth_video && self.moving()));
         let chroma = if smooth { output::Chroma::Half } else { output::Chroma::Full };
         let encoded = match identity.encoding {
             Encoding::Jpeg => {
                 // One that moves is over before the next is due, whatever drawing it took.
                 let gap = self.frame_gap().filter(|_| self.sliding() || self.moving());
                 let left = |gap: Duration| gap.saturating_sub(sampled.elapsed() + ENCODING).max(gap / 2);
-                output::jpeg(&rgba, w, h, chroma, gap.map_or(MAX_JPEG, |gap| identity.most_in(left(gap).as_millis() as u64)))
+                if gap.is_none() && self.softened {
+                    output::jpeg_near(&rgba, w, h, chroma, identity.most_at(plugins::FPS), &mut self.quality)
+                } else {
+                    output::jpeg(&rgba, w, h, chroma, gap.map_or(MAX_JPEG, |gap| identity.most_in(left(gap).as_millis() as u64)))
+                }
             }
             Encoding::Rgb565 { big_endian } => Some(output::rgb565(&rgba, big_endian)),
         };
@@ -1401,9 +1562,18 @@ impl Worker {
     /// Draws `board` on `canvas`: the layout it shows now, the layout being
     /// edited with the editor's marks over it, or the calibration picture.
     fn paint(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
+        canvas.lift_sprites();
+        self.paint_cards(canvas, board, calibrating, edit);
+        if !calibrating && edit.is_none() && self.plugins_board() == Some(board) {
+            self.plugins.draw(canvas, self.plugins_drawn);
+        }
+    }
+
+    /// The same without what plugins show over it.
+    fn paint_cards(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.set_theme(Theme::on(self.mode(), self.season.is_some()));
         canvas.set_scene(self.season, self.scene_since.elapsed().as_secs_f64());
-        if self.scene_only && canvas.move_scene() {
+        if self.scene_only && (canvas.move_scene() || canvas.stands()) {
             return;
         }
         canvas.set_fonts(&self.store.current.font, self.lang);
@@ -1540,9 +1710,9 @@ impl Worker {
         shared
     }
 
-    /// A click on the floating window: on a Claude Code session, its reply
-    /// counts as seen and the app it runs in comes to the front. Returns true
-    /// if the picture changes.
+    /// A click on the floating window: on what a plugin shows, the plugin hears
+    /// of it; on a Claude Code session, its reply counts as seen and the app it
+    /// runs in comes to the front. Returns true if the picture changes.
     fn click(&mut self, (fx, fy): (f64, f64)) -> bool {
         let show = self.window_shows();
         if self.edit.is_some() || show == WindowKind::Off {
@@ -1551,20 +1721,45 @@ impl Worker {
         let board = if show == WindowKind::Square { Board::Square } else { self.strip_board() };
         let (w, h) = board.size();
         let (x, y) = (fx as f32 * w as f32, fy as f32 * h as f32);
+        let for_plugins = self.plugins_board() == Some(board);
+        if for_plugins && self.plugins.clicked((x, y), self.plugins_drawn, self.told_of.len()) {
+            return false;
+        }
         let items = self.items(board);
         let hit = layout::arrange(board, &items).into_iter().filter(|(_, r)| r.contains(x, y)).find_map(|(p, r)| match p.widget {
             Widget::Claude => crate::widgets::claude_session_at(self.claude.sessions(), r, x, y).map(|s| (s.clone(), false)),
             Widget::Codex => crate::widgets::claude_session_at(self.codex.sessions(), r, x, y).map(|s| (s.clone(), true)),
             _ => None,
         });
-        let Some((session, of_codex)) = hit else { return false };
+        let Some((session, of_codex)) = hit else {
+            if for_plugins {
+                self.plugins.clicked_beside((x, y));
+            }
+            return false;
+        };
+        self.go_to(&session, of_codex);
+        true
+    }
+
+    /// Brings the app a session runs in to the front; its reply counts as seen.
+    fn go_to(&mut self, session: &Session, of_codex: bool) {
+        self.told_of.retain(|told| *told != (session.id.clone(), of_codex));
         if of_codex {
             self.codex.dismiss(&session.id);
-            codex::bring_forward(&session);
+            codex::bring_forward(session);
         } else {
             self.claude.dismiss(&session.id);
-            claude::bring_forward(&session);
+            claude::bring_forward(session);
         }
+    }
+
+    /// Goes to the session that replied last of those plugins were told of.
+    /// Returns true if there is one: its card changes.
+    fn open_reply(&mut self) -> bool {
+        let Some((id, of_codex)) = self.told_of.last().cloned() else { return false };
+        let sessions = if of_codex { self.codex.sessions() } else { self.claude.sessions() };
+        let Some(session) = sessions.iter().find(|s| s.id == id).cloned() else { return false };
+        self.go_to(&session, of_codex);
         true
     }
 

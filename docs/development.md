@@ -132,8 +132,9 @@ window of X's shows.
 | `src/media.rs` | Pictures and videos for the media widget, taking turns and playing. macOS reads them with ImageIO and AVFoundation, Windows with WIC and Media Foundation, Linux with the [image](https://crates.io/crates/image) crate, libheif and `ffmpeg` (`src/platform/`) |
 | `src/i18n.rs`, `src/i18n/` | Every word the user sees, per language |
 | `src/theme.rs` | Light and dark colours |
-| `src/render/` | Drawing and text on a CPU canvas ([tiny-skia](https://crates.io/crates/tiny-skia), [rustybuzz](https://crates.io/crates/rustybuzz)), and a scene behind glass cards (`backdrop.rs`) |
+| `src/render/` | Drawing and text on a CPU canvas ([tiny-skia](https://crates.io/crates/tiny-skia), [rustybuzz](https://crates.io/crates/rustybuzz)), a scene behind glass cards (`backdrop.rs`), and small pictures over them (`sprites.rs`) |
 | `src/output.rs` | Rotation, padding, and JPEG or raw encoding ([mozjpeg](https://crates.io/crates/mozjpeg)) |
+| `src/plugins.rs` | Programs of their own that show something over the cards: finding, running and talking to them ([plugins.md](plugins.md)) |
 | `src/engine.rs` | The once-a-second loop, and the pictures between the seconds while something moves |
 | `src/floating.rs` | Size of the floating window and where it snaps (the window itself is in `src/platform/`) |
 | `src/settings_window.rs` | What the settings window offers and tells the app (the window itself is in `src/platform/`) |

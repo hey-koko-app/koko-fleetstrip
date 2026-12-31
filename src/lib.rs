@@ -27,6 +27,7 @@ pub mod metrics;
 pub mod output;
 pub mod panel;
 pub mod platform;
+pub mod plugins;
 pub mod render;
 pub mod screens;
 pub mod seasons;

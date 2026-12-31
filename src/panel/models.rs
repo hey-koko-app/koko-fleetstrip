@@ -128,6 +128,16 @@ impl Identity {
         }
     }
 
+    /// The most bytes of a picture for it to take `fps` of them a second. The
+    /// 1280 x 480 one takes about 33 KB in each sixtieth of a second, whatever
+    /// the bus could do; how long others take is not a matter of bytes.
+    pub fn most_at(&self, fps: u32) -> usize {
+        match self.wire {
+            Wire::Hid => (1_600_000 / fps.max(1) as usize).min(MAX_JPEG),
+            _ => MAX_JPEG,
+        }
+    }
+
     /// The most bytes of a picture that are over in `ms` milliseconds: HID panels are sent 512 bytes every 125 microseconds.
     /// Others are faster than what they show.
     pub fn most_in(&self, ms: u64) -> usize {

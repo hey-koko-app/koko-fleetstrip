@@ -1,6 +1,7 @@
 //! Drawing primitives on a CPU pixmap. Coordinates have their origin at the top left.
 
 mod backdrop;
+mod sprites;
 pub mod text;
 
 use crate::config::FontSettings;
@@ -9,6 +10,8 @@ use crate::layout::Fit;
 use crate::theme::{DARK, Rgba, Theme};
 use crate::metrics::History;
 use backdrop::{Backdrop, GLASS};
+pub use sprites::Sprite;
+use sprites::Under;
 pub use text::Weight;
 use text::Fonts;
 use tiny_skia::{
@@ -297,6 +300,10 @@ pub struct Canvas {
     /// The season behind the cards, if there is one: the cards and what is on
     /// them are then drawn on nothing, and laid on it by `lay_on_scene`.
     backdrop: Option<Box<Backdrop>>,
+    /// What the sprites laid on the picture cover, in the order they were laid.
+    under: Vec<Under>,
+    /// Where the texts of the layout last drawn are.
+    texts: Vec<Rect>,
 }
 
 impl Canvas {
@@ -341,6 +348,8 @@ impl Canvas {
             in_layer: false,
             moving: false,
             backdrop: None,
+            under: Vec::new(),
+            texts: Vec::new(),
         })
     }
 
@@ -385,6 +394,11 @@ impl Canvas {
         self.pixmap.fill_rect(area, &Paint { shader, ..Default::default() }, Transform::identity(), None);
     }
 
+    /// Where the texts of the layout last drawn are, in its units.
+    pub fn texts(&self) -> &[Rect] {
+        &self.texts
+    }
+
     pub fn theme(&self) -> &'static Theme {
         self.theme
     }
@@ -397,6 +411,7 @@ impl Canvas {
     /// how their borders look; while it and the theme stay the same, cards are not redrawn.
     pub fn begin(&mut self, layout: &str) {
         let layout = format!("{:?} {layout}", self.theme.mode);
+        self.texts.clear();
         if let Some(base) = self.base.as_ref().filter(|_| self.base_key == layout) {
             self.pixmap.data_mut().copy_from_slice(base.data());
             self.reuse_base = true;
@@ -417,6 +432,7 @@ impl Canvas {
 
     /// Keeps the picture as it is now, to take it away as the next one comes.
     pub fn hold(&mut self) {
+        self.lift_sprites();
         self.incoming = None;
         self.held = match &mut self.backdrop {
             Some(b) => {
@@ -582,6 +598,7 @@ impl Canvas {
             Align::Center => x - w / 2.0,
             Align::Right => x - w,
         };
+        self.texts.push(Rect::new(left, y - 0.75 * st.size, w, 0.95 * st.size));
         let k = self.scale;
         let (ox, oy) = self.origin;
         self.fonts.draw_by(&mut self.pixmap, s, (left - ox) * k, (y - oy) * k, st.size * k, st.weight, &|px| ink(px / k));

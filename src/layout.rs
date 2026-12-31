@@ -487,6 +487,12 @@ pub const DEFAULT_CITIES: [&str; 3] = ["", "London", "Tokyo"];
 pub const MOST_CITIES: usize = 4;
 
 impl Kind {
+    /// Its name in the settings file: "clock", "claude-usage".
+    pub fn name(self) -> String {
+        let value = toml::Value::try_from(self.widget()).ok();
+        value.and_then(|v| Some(v.get("widget")?.as_str()?.to_string())).unwrap_or_default()
+    }
+
     pub const LOCAL: [Kind; 10] = [
         Kind::Clock,
         Kind::AnalogClock,

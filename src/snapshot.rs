@@ -489,7 +489,7 @@ impl Sample {
 /// at `size`, or else at the size the README shows it at.
 fn widget_jobs(out: &str, kind: Option<&str>, size: Option<[u8; 2]>) -> Result<Vec<(String, Kind, [u8; 2])>, String> {
     let every: Vec<Kind> = Kind::LOCAL.into_iter().chain(Kind::FLEET).chain(Kind::OTHER).collect();
-    let names = || every.iter().map(|k| kind_name(*k)).collect::<Vec<_>>().join(", ");
+    let names = || every.iter().map(|k| k.name()).collect::<Vec<_>>().join(", ");
     let kind = kind.ok_or_else(|| format!("widget: name a widget ({}) or all", names()))?;
     let chosen = if kind == "all" {
         if !out.contains("{}") {
@@ -497,16 +497,16 @@ fn widget_jobs(out: &str, kind: Option<&str>, size: Option<[u8; 2]>) -> Result<V
         }
         every.clone()
     } else {
-        let k = every.iter().find(|k| kind_name(**k) == kind).ok_or_else(|| format!("no widget named {kind:?}; the widgets are {}", names()))?;
+        let k = every.iter().find(|k| k.name() == kind).ok_or_else(|| format!("no widget named {kind:?}; the widgets are {}", names()))?;
         vec![*k]
     };
     let mut jobs = Vec::new();
     for k in chosen {
         let size = size.filter(|_| kind != "all").unwrap_or_else(|| pictured_size(k));
         if !k.sizes().allows(size) || !Board::Strip.holds([0, 0], size) {
-            return Err(format!("{} is not drawn at {}x{}", kind_name(k), size[0], size[1]));
+            return Err(format!("{} is not drawn at {}x{}", k.name(), size[0], size[1]));
         }
-        jobs.push((out.replace("{}", &kind_name(k)), k, size));
+        jobs.push((out.replace("{}", &k.name()), k, size));
     }
     Ok(jobs)
 }
@@ -525,12 +525,6 @@ fn cut_out(picture: &tiny_skia::Pixmap, r: crate::render::Rect, scale: f32) -> O
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Nearest, 1.0, place);
     out.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, Transform::identity(), None);
     Some(out)
-}
-
-/// A widget's kind as the settings file names it: "clock", "claude-usage".
-fn kind_name(k: Kind) -> String {
-    let value = toml::Value::try_from(k.widget()).ok();
-    value.and_then(|v| Some(v.get("widget")?.as_str()?.to_string())).unwrap_or_default()
 }
 
 /// The size each widget is shown at in the README: two rows by four columns,

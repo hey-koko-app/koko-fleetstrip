@@ -299,6 +299,7 @@ pub fn status() -> crate::engine::Status {
         rotating: vec![true, false, true],
         builtin: vec![true, true, false],
         codex: Default::default(),
+        plugins: Vec::new(),
     }
 }
 

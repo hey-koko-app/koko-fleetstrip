@@ -93,6 +93,9 @@ pub struct Settings {
     /// The desktop chosen, by name; the first when none has this name.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub current_desktop: String,
+    /// The plugins turned on, by their IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
     pub display: DisplaySettings,
     /// The USB panels connected so far, with what each has of its own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -650,6 +653,7 @@ const HEADER: &str = "\
 # background  what is behind the cards: none, spring, summer, autumn, winter, or auto for the season it is
 # current_desktop  the desktop shown, by name: chosen in the menu, by swiping on the floating window,
 #             or with the command fleetstrip desktop
+# plugins     those turned on, by the names of their folders in plugins, beside this file
 #
 # [rotation]  desktops taking turns on show, those whose rotate is not false
 # minutes   how long each shows before the next: 5, 10 or 20; 0 (the default) for never.
@@ -952,6 +956,7 @@ mod tests {
     #[test]
     fn round_trip_keeps_values() {
         let s = Settings {
+            plugins: vec!["fish".into()],
             language: Language::ZhHans,
             appearance: Appearance::Dark,
             background: Background::Auto,

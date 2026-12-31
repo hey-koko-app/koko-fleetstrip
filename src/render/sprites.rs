@@ -46,6 +46,13 @@ impl Sprite {
         x >= 0.0 && y >= 0.0 && picture.pixel((x * per_unit) as u32, (y * per_unit) as u32).is_some_and(|p| p.alpha() > 64)
     }
 
+    /// What it takes up while its foot is at `place`, turned round and `tall` as `Canvas::put_sprite` has it.
+    pub fn area(&self, place: (f32, f32), flip: bool, tall: f32) -> Rect {
+        let height = self.width * self.sizes[0].height() as f32 / self.sizes[0].width() as f32;
+        let left = if flip { self.width - self.foot.0 } else { self.foot.0 };
+        Rect::new(place.0 - left, place.1 - self.foot.1 * tall, self.width, height * tall)
+    }
+
     /// The copy to draw at `scale` pixels per unit, and its own pixels per unit:
     /// the smallest that need not be enlarged.
     fn size_for(&self, scale: f32) -> (&Pixmap, f32) {

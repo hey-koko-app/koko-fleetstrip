@@ -40,7 +40,7 @@ plugins/my-plugin/
 | `version` | Which version of the plugin it is, a text of its own such as `"1.0"`, shown beside its name; may be left out. |
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
-| `hears` | What it wants to hear of: `["replies", "clicks"]`, one of them or none; may be left out. |
+| `hears` | What it wants to hear of: `["replies", "clicks", "others"]`, some of them or none; may be left out. |
 
 FleetStrip starts the program in its folder and lets it go by closing its standard
 input: it should end then, and is ended after two seconds. One that ends by itself is
@@ -61,6 +61,12 @@ top left corner; the strip is 1920 × 400 of them.
   `[x, y, width, height]`. `perches` are what there is to sit on between the cards, such as the
   branches of the spring background: `[x, y, x, y]`, their left and right ends. Texts
   and marks that changed on the same cards are told every ten seconds at most.
+- `{"type":"others","places":[{"x":420,"y":290,"width":92,"height":91,"first":true}]}`: where the
+  pictures of the other plugins stay, so that they need not stand in each other's way: by what each
+  said last, every place its pictures will be at for a second or longer, until they left it, and the
+  one they end at. Told before the first `stage` if there are any, and whenever that changes; the
+  list is empty once the last of them is gone. `first` says that it chose that place before this
+  plugin chose the one it ends at itself: if two chose the same, the later one makes way.
 - `{"type":"away"}`: nothing it shows is seen, as the screen is locked or a layout is
   edited. The next `stage` ends that.
 - `{"type":"replied","claude":1,"codex":0}`: so many Claude Code sessions and Codex

@@ -37,6 +37,9 @@ const TRIES: u32 = 4;
 const RAN_WELL: Duration = Duration::from_secs(120);
 /// How soon after a click on it one has to say that it opens something.
 const ANSWER: Duration = Duration::from_secs(2);
+/// Pictures that are about one place for so long, their foot within so many units, stay there: others are told.
+const STAYS: Duration = Duration::from_secs(1);
+const ABOUT: f32 = 24.0;
 /// How long one may take to end once its standard input is closed.
 const LEAVE: Duration = Duration::from_secs(2);
 
@@ -76,6 +79,8 @@ enum Hears {
     Replies,
     /// Clicks on its pictures in the floating window, and on nothing else there.
     Clicks,
+    /// Where the pictures of other plugins stay, to keep out of their way.
+    Others,
     #[serde(other)]
     Other,
 }
@@ -241,6 +246,17 @@ pub struct Card {
     pub height: f32,
 }
 
+/// Where the pictures of another plugin stay, now or later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Place {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    /// It chose that place before the plugin told of this chose its own, which should make way, then.
+    first: bool,
+}
+
 /// What a plugin is told, a line of JSON each.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -251,6 +267,8 @@ enum Tell<'a> {
     Stage(&'a Stage),
     /// Nothing it shows is seen: the screen is locked, or a layout is edited.
     Away,
+    /// Where the other plugins' pictures stay, at first and whenever that changes: none of its own.
+    Others { places: &'a [Place] },
     /// Sessions replied just now.
     Replied { claude: usize, codex: usize },
     /// The mouse was clicked at (x, y) in the floating window: on one of its pictures, or where a click does nothing else.
@@ -416,6 +434,17 @@ impl Film {
     }
 }
 
+/// Where a plugin's pictures are for a while.
+struct Stay {
+    /// The foot of the first of them.
+    foot: (f32, f32),
+    area: Rect,
+    /// When they leave; never by what the plugin said so far, for the last one.
+    until: Option<Instant>,
+    /// When it chose that place, as the host counts: the lower, the earlier.
+    turn: u64,
+}
+
 /// A plugin running.
 struct Running {
     plugin: Plugin,
@@ -426,6 +455,10 @@ struct Running {
     child: Option<Child>,
     pictures: HashMap<String, Sprite>,
     film: Option<Film>,
+    /// Where its pictures stay from now on, the last one last.
+    stays: Vec<Stay>,
+    /// What it was told last of the others' places.
+    others: Vec<Place>,
     /// When one of its pictures was clicked, until it answered by opening something.
     clicked: Option<Instant>,
 }
@@ -443,7 +476,50 @@ impl Running {
             let _ = named("plugin-tell").spawn(move || tell(to, waiting));
             let _ = named("plugin-hear").spawn(move || listen(from, number, &hear));
         }
-        Ok(Running { plugin, number, born: Instant::now(), lines: Some(lines), child: Some(child), pictures: HashMap::new(), film: None, clicked: None })
+        Ok(Running {
+            plugin,
+            number,
+            born: Instant::now(),
+            lines: Some(lines),
+            child: Some(child),
+            pictures: HashMap::new(),
+            film: None,
+            stays: Vec::new(),
+            others: Vec::new(),
+            clicked: None,
+        })
+    }
+
+    /// What the pictures of a step take up, and the foot of the first of them.
+    fn area(&self, step: &Step) -> Option<((f32, f32), Rect)> {
+        let areas = step.show.iter().filter_map(|s| Some(self.pictures.get(&s.picture)?.area((s.x, s.y), s.flip, s.tall)));
+        let area = areas.reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            Rect::new(x, y, a.max_x().max(b.max_x()) - x, a.max_y().max(b.max_y()) - y)
+        })?;
+        Some(((step.show[0].x, step.show[0].y), area))
+    }
+
+    /// Where its pictures stay by what it said last, each chosen at `turn` if it was not going to stay there before.
+    fn stays(&self, turn: u64) -> Vec<Stay> {
+        let Some(film) = &self.film else { return Vec::new() };
+        let foot = |i: usize| film.steps[i].show.first().map(|s| (s.x, s.y));
+        let far = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+        let (mut all, mut from) = (Vec::new(), 0);
+        while from < film.steps.len() {
+            let about = |i: &usize| foot(from).zip(foot(*i)).is_some_and(|(a, b)| far(a, b) <= ABOUT);
+            let to = (from + 1..film.steps.len()).find(|i| !about(i)).unwrap_or(film.steps.len());
+            let until = (to < film.steps.len()).then(|| film.time(to));
+            // As it is for the longest time while it is there.
+            let long = |i: usize| if i + 1 < film.steps.len() { film.steps[i + 1].at - film.steps[i].at } else { u64::MAX };
+            let most = (from..to).max_by_key(|&i| long(i)).and_then(|i| self.area(&film.steps[i]));
+            if let Some((foot, area)) = most.filter(|_| until.is_none_or(|t| t >= film.time(from) + STAYS)) {
+                let turn = self.stays.iter().find(|s| far(s.foot, foot) < 1.0).map_or(turn, |s| s.turn);
+                all.push(Stay { foot, area, until, turn });
+            }
+            from = to;
+        }
+        all
     }
 
     fn tell(&self, what: &Tell) {
@@ -488,6 +564,8 @@ pub struct Host {
     running: Vec<Running>,
     failed: HashMap<String, Failed>,
     runs: u64,
+    /// How many times a plugin said where it goes.
+    turns: u64,
     hear: Hear,
     /// What each was told last: where things are, or None while nothing is seen.
     stage: Option<Stage>,
@@ -503,6 +581,7 @@ impl Host {
             running: Vec::new(),
             failed: HashMap::new(),
             runs: 0,
+            turns: 0,
             hear: Arc::new(hear),
             stage: None,
         }
@@ -522,7 +601,11 @@ impl Host {
         self.running.retain(|r| wanted(&r.plugin) && self.installed.contains(&r.plugin));
         let gone = self.running.len() < before;
         self.failed.retain(|id, _| on.contains(id));
-        for p in self.installed.iter().filter(|p| wanted(p)) {
+        if gone {
+            self.tell_others();
+        }
+        let all: Vec<Plugin> = self.installed.iter().filter(|p| wanted(p)).cloned().collect();
+        for p in &all {
             let runs = self.running.iter().any(|r| r.plugin == *p);
             let wait = self.failed.get(p.id()).is_some_and(|f| f.times >= TRIES || Instant::now() < f.again);
             if runs || wait {
@@ -533,10 +616,12 @@ impl Host {
                 Ok(r) => {
                     eprintln!("FleetStrip: plugin {} runs", p.id());
                     r.tell(&Tell::Hello { api: API, lang: lang.code(), fps: FPS });
-                    if let Some(s) = &self.stage {
+                    self.running.push(r);
+                    // The others' places first: it chooses its own as soon as it knows the stage.
+                    self.tell_others();
+                    if let (Some(s), Some(r)) = (&self.stage, self.running.last()) {
                         r.tell(&Tell::Stage(s));
                     }
-                    self.running.push(r);
                 }
                 Err(e) => {
                     eprintln!("FleetStrip: plugin {} does not start: {e}", p.id());
@@ -592,6 +677,9 @@ impl Host {
             Heard::Play(steps, since) => {
                 let cards = self.stage.iter().flat_map(|s| &s.cards).map(|c| Rect::new(c.x, c.y, c.width, c.height)).collect();
                 self.running[i].film = Some(Film { since, steps, shown: None, cards });
+                self.turns += 1;
+                self.running[i].stays = self.running[i].stays(self.turns);
+                self.tell_others();
                 true
             }
             // The engine sees to that; see `may_open`.
@@ -603,7 +691,23 @@ impl Host {
                     self.failed.remove(r.plugin.id());
                 }
                 note_failure(&mut self.failed, r.plugin.id());
+                self.tell_others();
                 true
+            }
+        }
+    }
+
+    /// Tells each plugin that wants to know where the others stay, if that is not known to it yet.
+    fn tell_others(&mut self) {
+        let stays: Vec<Vec<(Rect, u64)>> = self.running.iter().map(|r| r.stays.iter().map(|s| (s.area, s.turn)).collect()).collect();
+        for (i, r) in self.running.iter_mut().enumerate().filter(|(_, r)| r.plugin.manifest.hears.contains(&Hears::Others)) {
+            let mine = r.stays.last().map_or(u64::MAX, |s| s.turn);
+            let others = stays.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, s)| s);
+            let round = |v: f32| v.round() as i32;
+            let places: Vec<Place> = others.map(|(a, turn)| Place { x: round(a.x), y: round(a.y), width: round(a.w), height: round(a.h), first: *turn < mine }).collect();
+            if places != r.others {
+                r.tell(&Tell::Others { places: &places });
+                r.others = places;
             }
         }
     }
@@ -689,8 +793,17 @@ impl Host {
 
     /// What is due at `now` is shown.
     pub fn shown(&mut self, now: Instant) {
-        for f in self.running.iter_mut().filter_map(|r| r.film.as_mut()) {
-            f.shown = f.step(now);
+        let mut left = false;
+        for r in &mut self.running {
+            if let Some(f) = &mut r.film {
+                f.shown = f.step(now);
+            }
+            let before = r.stays.len();
+            r.stays.retain(|s| s.until.is_none_or(|t| t > now));
+            left |= r.stays.len() < before;
+        }
+        if left {
+            self.tell_others();
         }
     }
 }
@@ -868,6 +981,62 @@ mod tests {
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(20));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two plugins that write down what they are told: each hears where the other
+    /// goes, and whether it was there first.
+    #[cfg(unix)]
+    #[test]
+    fn plugins_hear_of_each_others_places() {
+        let json = JSON.replace("weather", "others");
+        let dir = folder("others", &json, "#!/bin/sh\ncat > heard\n");
+        std::fs::create_dir_all(dir.join("crab")).unwrap();
+        std::fs::write(dir.join("crab/plugin.json"), json.replace("\"fish\"", "\"crab\"")).unwrap();
+        std::fs::copy(dir.join("fish/fish"), dir.join("crab/crab")).unwrap();
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        let on = ["fish".to_string(), "crab".to_string()];
+        host.look(&on, Lang::En);
+        let number = |host: &Host, id: &str| host.running.iter().find(|r| r.plugin.id() == id).unwrap().number;
+        let (crab, fish) = (number(&host, "crab"), number(&host, "fish"));
+        for n in [crab, fish] {
+            let png = tiny_skia::Pixmap::new(20, 40).unwrap().encode_png().unwrap();
+            host.heard(n, Heard::Picture("a".into(), Sprite::from_png(&png, 10.0, (4.0, 18.0)).unwrap()));
+        }
+        // It passes by somewhere else before, and is not there for long.
+        let goes = |host: &mut Host, n, x: f32, flip| {
+            let show = |x| vec![Show { picture: "a".into(), x, y: 40.0, flip, tall: 1.0, behind: Vec::new() }];
+            host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: show(1.0) }, Step { at: 900, lazy: false, show: show(x) }], Instant::now()));
+        };
+        goes(&mut host, crab, 50.0, false);
+        goes(&mut host, fish, 52.0, true);
+        goes(&mut host, crab, 80.0, false);
+        // Staying where it is, it says nothing new.
+        goes(&mut host, crab, 80.0, false);
+        // Where it stays first, others are told of until it has left.
+        let there = |at, x| Step { at, lazy: false, show: vec![Show { picture: "a".into(), x, y: 40.0, flip: false, tall: 1.0, behind: Vec::new() }] };
+        let now = Instant::now();
+        host.heard(crab, Heard::Play(vec![there(0, 80.0), there(500, 85.0), there(3000, 200.0)], now));
+        host.shown(now + Duration::from_millis(2900));
+        host.shown(now + Duration::from_millis(3000));
+        host.look(&on[..1], Lang::En);
+        let one = |x: i32, first: bool| format!("{{\"x\":{x},\"y\":22,\"width\":10,\"height\":20,\"first\":{first}}}");
+        let place = |x: i32, first: bool| format!("[{}]", one(x, first));
+        let told = |id: &str, all: &[String]| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let heard = std::fs::read_to_string(dir.join(id).join("heard")).unwrap_or_default();
+                let others: Vec<&str> = heard.lines().filter_map(|l| l.strip_prefix("{\"type\":\"others\",\"places\":")?.strip_suffix('}')).collect();
+                if others == all {
+                    return;
+                }
+                assert!(Instant::now() < end, "{id} heard {others:?}, not {all:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        told("fish", &[place(46, true), place(76, false), format!("[{},{}]", one(81, false), one(196, false)), place(196, false), "[]".into()]);
+        told("crab", &[place(46, false), place(46, true)]);
+        drop(host);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

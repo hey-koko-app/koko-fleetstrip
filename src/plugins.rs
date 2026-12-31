@@ -10,6 +10,7 @@
 
 use crate::config;
 use crate::i18n::Lang;
+use crate::media::Shuffle;
 use crate::platform;
 use crate::render::{Canvas, Rect, Sprite};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,10 @@ const TRIES: u32 = 4;
 const RAN_WELL: Duration = Duration::from_secs(120);
 /// How soon after a click on it one has to say that it opens something.
 const ANSWER: Duration = Duration::from_secs(2);
+/// So many are told of a reply, picked at random: were it all of them, all would call at once. And for so
+/// long the same ones are told of the next, as they may still be about the first.
+const CALLERS: usize = 4;
+const CALLING: Duration = Duration::from_secs(20);
 /// Pictures that are about one place for so long, their foot within so many units, stay there: others are told.
 const STAYS: Duration = Duration::from_secs(1);
 const ABOUT: f32 = 24.0;
@@ -556,6 +561,43 @@ struct Failed {
     again: Instant,
 }
 
+/// Those told of replies, by the numbers of their runs: a few of all that want to know.
+struct Callers {
+    who: Vec<u64>,
+    /// Until when they may be about the last reply.
+    until: Option<Instant>,
+    /// They were told while nothing was seen of them, and call once they are seen.
+    waiting: bool,
+    chance: Shuffle,
+}
+
+impl Callers {
+    fn new() -> Self {
+        Self { who: Vec::new(), until: None, waiting: false, chance: Shuffle::new() }
+    }
+
+    /// Who of `all` is told of a reply at `now`: others each time, but for one that comes
+    /// before those told of the last are done with it.
+    fn pick(&mut self, all: &[u64], now: Instant, seen: bool) -> &[u64] {
+        if !self.waiting && self.until.is_none_or(|t| t <= now) {
+            self.who.clear();
+        }
+        self.who.retain(|n| all.contains(n));
+        let mut others: Vec<u64> = all.iter().filter(|n| !self.who.contains(n)).copied().collect();
+        self.chance.apply(&mut others);
+        self.who.extend(others.iter().take(CALLERS - self.who.len()));
+        (self.until, self.waiting) = (Some(now + CALLING), !seen);
+        &self.who
+    }
+
+    /// Something is seen of them at `now`: those that waited for that call from now on.
+    fn are_seen(&mut self, now: Instant) {
+        if std::mem::take(&mut self.waiting) {
+            self.until = Some(now + CALLING);
+        }
+    }
+}
+
 /// The plugins installed, and those turned on, which run.
 pub struct Host {
     folder: Option<PathBuf>,
@@ -569,6 +611,7 @@ pub struct Host {
     hear: Hear,
     /// What each was told last: where things are, or None while nothing is seen.
     stage: Option<Stage>,
+    callers: Callers,
 }
 
 impl Host {
@@ -584,6 +627,7 @@ impl Host {
             turns: 0,
             hear: Arc::new(hear),
             stage: None,
+            callers: Callers::new(),
         }
     }
 
@@ -720,6 +764,9 @@ impl Host {
         for r in &self.running {
             r.tell(&stage.as_ref().map_or(Tell::Away, Tell::Stage));
         }
+        if stage.is_some() {
+            self.callers.are_seen(Instant::now());
+        }
         self.stage = stage;
     }
 
@@ -727,9 +774,11 @@ impl Host {
         self.stage.as_ref()
     }
 
-    /// Tells that so many sessions replied just now.
-    pub fn replied(&self, claude: usize, codex: usize) {
-        for r in self.running.iter().filter(|r| r.plugin.manifest.hears.contains(&Hears::Replies)) {
+    /// Tells a few of those that want to hear of replies that so many sessions replied just now.
+    pub fn replied(&mut self, claude: usize, codex: usize) {
+        let all: Vec<u64> = self.running.iter().filter(|r| r.plugin.manifest.hears.contains(&Hears::Replies)).map(|r| r.number).collect();
+        let few = self.callers.pick(&all, Instant::now(), self.stage.is_some());
+        for r in self.running.iter().filter(|r| few.contains(&r.number)) {
             r.tell(&Tell::Replied { claude, codex });
         }
     }
@@ -1036,6 +1085,71 @@ mod tests {
         };
         told("fish", &[place(46, true), place(76, false), format!("[{},{}]", one(81, false), one(196, false)), place(196, false), "[]".into()]);
         told("crab", &[place(46, false), place(46, true)]);
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_few_at_random_are_told_of_a_reply() {
+        let (all, t0) = ((1..=10).collect::<Vec<u64>>(), Instant::now());
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut c = Callers::new();
+        let mut told = [0; 11];
+        for i in 0..1000 {
+            let who = c.pick(&all, at(60 * i), true).to_vec();
+            assert!(who.len() == CALLERS && who.iter().all(|n| who.iter().filter(|m| *m == n).count() == 1));
+            who.iter().for_each(|&n| told[n as usize] += 1);
+        }
+        // Each about as often as any other.
+        assert!(told[1..].iter().all(|n| (300..500).contains(n)), "{told:?}");
+        // All of them, if they are no more than that.
+        assert_eq!((c.pick(&[], at(70_000), true).len(), c.pick(&all[..3], at(70_100), true).len()), (0, 3));
+    }
+
+    #[test]
+    fn no_more_than_a_few_call_at_a_time() {
+        let (all, t0) = ((1..=100).collect::<Vec<u64>>(), Instant::now());
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut c = Callers::new();
+        // Of a reply soon after another, the same ones are told, again and again.
+        let first = c.pick(&all, at(0), true).to_vec();
+        assert!(c.pick(&all, at(15), true) == first && c.pick(&all, at(30), true) == first);
+        // One of them is gone: another one takes its place, and the rest stay.
+        let left: Vec<u64> = all.iter().filter(|n| **n != first[1]).copied().collect();
+        let then = c.pick(&left, at(40), true).to_vec();
+        assert!(then.len() == CALLERS && first.iter().filter(|n| then.contains(n)).count() == CALLERS - 1);
+        // While nothing is seen of them they keep it to themselves: so the same ones are told
+        // of all replies until then, and right after.
+        let unseen = c.pick(&all, at(1000), false).to_vec();
+        assert!(unseen != then && c.pick(&all, at(5000), false) == unseen);
+        c.are_seen(at(9000));
+        assert!(c.pick(&all, at(9010), true) == unseen && c.pick(&all, at(9100), true) != unseen);
+    }
+
+    /// Six plugins that write down what they are told: four of them hear of a reply.
+    #[cfg(unix)]
+    #[test]
+    fn not_all_plugins_hear_of_a_reply() {
+        let dir = folder("few", JSON, "#!/bin/sh\ncat > heard\n");
+        let on: Vec<String> = ["fish", "crab", "snail", "squid", "whale", "seal"].map(String::from).to_vec();
+        for id in &on[1..] {
+            std::fs::create_dir_all(dir.join(id)).unwrap();
+            std::fs::write(dir.join(id).join("plugin.json"), JSON.replace("\"id\":\"fish\"", &format!("\"id\":\"{id}\""))).unwrap();
+            std::fs::copy(dir.join("fish/fish"), dir.join(id).join("fish")).unwrap();
+        }
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        host.look(&on, Lang::En);
+        host.set_stage(Some(Stage { width: 100, height: 50, ..Default::default() }));
+        host.replied(1, 0);
+        host.set_stage(None);
+        // Each has heard all there was for it once it was told that nothing is seen.
+        let end = Instant::now() + Duration::from_secs(20);
+        let heard = |id: &String| std::fs::read_to_string(dir.join(id).join("heard")).unwrap_or_default();
+        while !on.iter().all(|id| heard(id).contains("away")) {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(on.iter().filter(|id| heard(id).contains("\"replied\",\"claude\":1")).count(), CALLERS);
         drop(host);
         std::fs::remove_dir_all(dir).unwrap();
     }

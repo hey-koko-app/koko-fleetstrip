@@ -279,10 +279,10 @@ fn trouble(shared: &Mutex<Showing>, problem: Problem) {
 }
 
 /// A small random number generator, for a shuffled order: no need for more.
-struct Shuffle(u64);
+pub struct Shuffle(u64);
 
 impl Shuffle {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         Self(seed | 1)
     }
@@ -294,7 +294,7 @@ impl Shuffle {
         (self.0 % below.max(1) as u64) as usize
     }
 
-    fn apply<T>(&mut self, items: &mut [T]) {
+    pub fn apply<T>(&mut self, items: &mut [T]) {
         for i in (1..items.len()).rev() {
             items.swap(i, self.next(i + 1));
         }

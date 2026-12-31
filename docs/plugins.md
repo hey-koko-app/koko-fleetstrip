@@ -70,7 +70,9 @@ top left corner; the strip is 1920 × 400 of them.
 - `{"type":"away"}`: nothing it shows is seen, as the screen is locked or a layout is
   edited. The next `stage` ends that.
 - `{"type":"replied","claude":1,"codex":0}`: so many Claude Code sessions and Codex
-  threads replied just now. Not which ones, nor what.
+  threads replied just now. Not which ones, nor what. If more than four plugins want to hear of
+  replies, four of them are told, picked at random each time, so that not all of them call at once. Of
+  a reply less than 20 seconds after another, and of all while nothing is seen, the same four are told.
 - `{"type":"clicked","x":300,"y":350,"on":"stand"}`: the mouse was clicked there in the floating
   window, `on` one of its pictures, where there is something of it. If it hears of replies too,
   `unread` says how many of the sessions that replied were not looked at since. A click where nothing

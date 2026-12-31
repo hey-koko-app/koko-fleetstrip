@@ -176,8 +176,12 @@ libraries! {
         fn gtk_widget_set_halign(widget: Object, align: c_int);
         fn gtk_widget_set_valign(widget: Object, align: c_int);
         fn gtk_widget_set_hexpand(widget: Object, on: c_int);
+        fn gtk_widget_set_margin_start(widget: Object, margin: c_int);
+        fn gtk_widget_get_style_context(widget: Object) -> Object;
+        fn gtk_style_context_add_class(context: Object, class: *const c_char);
         fn gtk_widget_has_focus(widget: Object) -> c_int;
         fn gtk_container_add(container: Object, child: Object);
+        fn gtk_bin_get_child(bin: Object) -> Object;
         fn gtk_container_set_border_width(container: Object, width: c_uint);
         fn gtk_drawing_area_new() -> Object;
         fn gtk_menu_new() -> Object;
@@ -208,6 +212,7 @@ libraries! {
         fn gtk_label_set_text(label: Object, text: *const c_char);
         fn gtk_label_set_line_wrap(label: Object, on: c_int);
         fn gtk_label_set_max_width_chars(label: Object, n: c_int);
+        fn gtk_label_set_ellipsize(label: Object, how: c_int);
         fn gtk_label_set_xalign(label: Object, x: f32);
         fn gtk_label_set_justify(label: Object, how: c_int);
         fn gtk_label_set_selectable(label: Object, on: c_int);

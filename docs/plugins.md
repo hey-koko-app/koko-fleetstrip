@@ -13,9 +13,14 @@ Put its folder into `plugins`, beside the settings file:
 | Linux | `$XDG_CONFIG_HOME/fleetstrip/plugins/` (default `~/.config`) |
 | Windows | `%APPDATA%\FleetStrip\plugins\` |
 
-Every plugin starts turned off. Turn it on in the settings file, by the name of its
-folder: `plugins = ["my-plugin"]`. It runs within a few seconds. To remove a plugin,
-take it out there and delete its folder.
+**Open Plugins Folder…** in the settings window's **Plugins** tab opens that folder.
+Within a few seconds the plugin is listed there, with its `id`, its version and what it does.
+Every plugin starts turned off: its checkbox turns it on. Those turned on are listed
+in the settings file, as `plugins = ["my-plugin"]`. To remove a plugin, turn it off
+and delete its folder.
+
+One that cannot be run is listed too, with the reason: it was made for another version
+of FleetStrip, something in its folder is wrong, or it ended by itself again and again.
 
 A plugin runs as you do, and can do what you can: there is no sandbox. Turn on only
 plugins you trust.
@@ -32,7 +37,7 @@ plugins/my-plugin/
 |---|---|
 | `id` | The name of its folder. |
 | `name`, `description` | A text, or one for each language: `{ "en": "…", "zh-Hans": "…" }`, as in the settings file. |
-| `version` | Which version of the plugin it is, a text of its own such as `"1.0"`; may be left out. |
+| `version` | Which version of the plugin it is, a text of its own such as `"1.0"`, shown beside its name; may be left out. |
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
 | `hears` | What it wants to hear of: `["replies", "clicks"]`, one of them or none; may be left out. |

@@ -19,7 +19,7 @@ use crate::settings_window::{Change, SPONSOR, Script, VERSION};
 use crate::snapshot::Look;
 #[cfg(unix)]
 use crate::signals;
-use crate::{floating, gallery, icon, platform};
+use crate::{floating, gallery, icon, platform, plugins};
 // Linux has the same of its own, in `shell`.
 #[cfg(not(target_os = "linux"))]
 use tao::{
@@ -1203,6 +1203,8 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
             }
             window.show_login();
         }
+        Change::Plugin(id, on) => eng.set_plugin(id, on),
+        Change::PluginsFolder => open_plugins_folder(),
         Change::OpenFile => open_settings_file(),
         Change::Support => platform::open_address(SPONSOR),
         Change::Brightness(percent) => eng.set_brightness(percent),
@@ -1283,6 +1285,15 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
 fn open_settings_file() {
     if let Some(p) = config::path() {
         platform::open_for_editing(&p);
+    }
+}
+
+fn open_plugins_folder() {
+    let Some(folder) = plugins::folder() else { return };
+    // There is none until something was put into it.
+    match std::fs::create_dir_all(&folder) {
+        Ok(()) => platform::open_address(&folder.display().to_string()),
+        Err(e) => eprintln!("FleetStrip: cannot make {}: {e}", folder.display()),
     }
 }
 

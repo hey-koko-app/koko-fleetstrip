@@ -167,6 +167,14 @@ once a panel connects, and the next start goes by the setting again.
   replies. Both are off until you choose them.
 - **Codex**: the same when a Codex thread replies.
 
+**Plugins**
+
+- A list of the [plugins](plugins.md) installed, with a checkbox to turn each on
+  or off, its version, what it does, and why it does not run if it cannot.
+  FleetStrip comes with none.
+- **Open Plugins Folder…**: opens the folder a plugin's folder is put into to
+  install it.
+
 ### Backgrounds
 
 <picture>

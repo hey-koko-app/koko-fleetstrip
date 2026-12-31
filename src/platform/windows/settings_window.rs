@@ -1,7 +1,8 @@
 //! The settings window on Windows: a tab per subject, each a form of the
 //! system's own controls, which work with the keyboard and screen readers as
 //! anywhere else. It is made when first opened, follows the settings while it
-//! is open, and is made again in another language or on a screen of another scale.
+//! is open, and is made again in another language, on a screen of another scale,
+//! or when a plugin is added or removed.
 
 use super::dialogs::{fonts, with_themes};
 use super::floating::{Screen, is_visible, show};
@@ -11,7 +12,8 @@ use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientatio
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::plugins::Offered;
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, same_plugins, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -23,7 +25,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
     BST_CHECKED, ETDT_ENABLE, ETDT_USETABTEXTURE, EnableThemeDialogTexture, ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, INITCOMMONCONTROLSEX, LVCF_WIDTH, LVCOLUMNW, LVIF_STATE, LVIF_TEXT, LVIS_FOCUSED,
     LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVITEMW, LVM_DELETEALLITEMS, LVM_EDITLABELW, LVM_ENSUREVISIBLE, LVM_GETEDITCONTROL, LVM_GETITEMSTATE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW,
-    LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVN_BEGINLABELEDITW, LVN_ENDLABELEDITW, LVN_ITEMCHANGED, LVNI_SELECTED, LVSCW_AUTOSIZE_USEHEADER, LVS_EDITLABELS, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER,
+    LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVN_BEGINLABELEDITW, LVN_ENDLABELEDITW, LVN_ITEMCHANGED, LVNI_SELECTED, LVSCW_AUTOSIZE_USEHEADER, LVS_EDITLABELS, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
     LVS_NOCOLUMNHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NMHDR, NMLISTVIEW, NMLVDISPINFOW, SetWindowTheme, TBM_SETLINESIZE, TBM_SETPAGESIZE, TBM_SETPOS, TBM_SETRANGE, TBS_NOTICKS,
     TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE,
 };
@@ -39,7 +41,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// Sizes in points: of the labels and of the controls beside them, the room
 /// round a form, a line of it and the room above a new group of lines, a
-/// control's height, a button's, and the list of desktops.
+/// control's height, a button's, the list of desktops, and of plugins: their
+/// list, the versions in it, and what is said of the one chosen.
 const LABELS: f64 = 150.0;
 const CONTROLS: f64 = 330.0;
 const CONTROL: f64 = 230.0;
@@ -50,6 +53,9 @@ const HEIGHT: f64 = 24.0;
 const BUTTON: f64 = 26.0;
 const LIST: f64 = 150.0;
 const SMALL_BUTTON: f64 = 78.0;
+const PLUGINS: f64 = 170.0;
+const VERSIONS: f64 = 90.0;
+const PLUGIN_TEXT: f64 = 52.0;
 /// Room round the tabs.
 const EDGE: f64 = 10.0;
 const STYLE: u32 = WS_POPUP | WS_CAPTION | WS_SYSMENU;
@@ -248,9 +254,92 @@ impl Form<'_> {
         self.next(LINE);
     }
 
+    /// A list with a checkbox before each line, one of which can be chosen.
+    fn list(&self, title: &str, style: u32, at: (f64, f64, f64, f64)) -> HWND {
+        let style = style | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP;
+        let list = self.control("SysListView32", title, style, at);
+        let extended = LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT;
+        send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, extended as usize, extended as isize);
+        // SAFETY: a control of our own.
+        unsafe { SetWindowTheme(list, wide("Explorer").as_ptr(), null()) };
+        list
+    }
+
     fn note(&mut self, text: &str, high: f64) {
         self.control("STATIC", text, PLAIN, (MARGIN + LABELS, self.y, CONTROLS, high));
         self.next(high + 6.0);
+    }
+}
+
+/// The line chosen in a list that shows which is.
+fn chosen(list: HWND) -> Option<usize> {
+    usize::try_from(send(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)).ok()
+}
+
+fn choose(list: HWND, i: usize) {
+    let state = LVIS_SELECTED | LVIS_FOCUSED;
+    let item = LVITEMW { stateMask: state, state, ..Default::default() };
+    send(list, LVM_SETITEMSTATE, i, &raw const item as isize);
+    send(list, LVM_ENSUREVISIBLE, i, 0);
+}
+
+/// Whether the line's checkbox is on, in a list that has one before each.
+fn is_checked(list: HWND, i: usize) -> bool {
+    send(list, LVM_GETITEMSTATE, i, LVIS_STATEIMAGEMASK as isize) as u32 >> 12 == 2
+}
+
+fn set_checked(list: HWND, i: usize, on: bool) {
+    if is_checked(list, i) != on {
+        let item = LVITEMW { stateMask: LVIS_STATEIMAGEMASK, state: if on { 2 << 12 } else { 1 << 12 }, ..Default::default() };
+        send(list, LVM_SETITEMSTATE, i, &raw const item as isize);
+    }
+}
+
+/// Puts a line with this text at the end of a list.
+fn add_line(list: HWND, i: usize, text: &str) {
+    let mut text = wide(text);
+    let item = LVITEMW { mask: LVIF_TEXT | LVIF_STATE, iItem: i as i32, pszText: text.as_mut_ptr(), ..Default::default() };
+    send(list, LVM_INSERTITEMW, 0, &raw const item as isize);
+}
+
+/// The list of plugins, each with a checkbox and its version, and under it what there is to say of the one chosen.
+struct Plugins {
+    list: HWND,
+    about: HWND,
+    /// Those listed.
+    made: Vec<Offered>,
+}
+
+impl Plugins {
+    fn new(f: &mut Form, t: &Strings, made: Vec<Offered>) -> Self {
+        let across = LABELS + CONTROLS;
+        let list = f.list(t.plugins, 0, (MARGIN, f.y, across, PLUGINS));
+        f.next(PLUGINS + 8.0);
+        for (i, wide) in [across - VERSIONS - 26.0, VERSIONS].into_iter().enumerate() {
+            let column = LVCOLUMNW { mask: LVCF_WIDTH, cx: f.px(wide), ..Default::default() };
+            send(list, LVM_INSERTCOLUMNW, i, &raw const column as isize);
+        }
+        for (i, p) in made.iter().enumerate() {
+            add_line(list, i, &p.title());
+            // What is wrong with one is said once it is chosen; the list shows that there is something.
+            let mut version = wide(format!("{}{}", if p.trouble.is_some() { "⚠ " } else { "" }, p.version));
+            let item = LVITEMW { iSubItem: 1, pszText: version.as_mut_ptr(), ..Default::default() };
+            send(list, LVM_SETITEMTEXTW, i, &raw const item as isize);
+        }
+        let about = f.control("STATIC", if made.is_empty() { t.plugins_none } else { "" }, PLAIN, (MARGIN, f.y, across, PLUGIN_TEXT));
+        f.next(PLUGIN_TEXT + 6.0);
+        let plugins = Self { list, about, made };
+        choose(list, 0);
+        plugins.describe();
+        plugins
+    }
+
+    /// Says what the one chosen is, and why it does not run.
+    fn describe(&self) {
+        if let Some(p) = chosen(self.list).and_then(|i| self.made.get(i)) {
+            let lines: Vec<&str> = [p.trouble.as_deref().unwrap_or(""), &p.description].into_iter().filter(|l| !l.is_empty()).collect();
+            say(self.about, &lines.join("\r\n"));
+        }
     }
 }
 
@@ -267,31 +356,9 @@ struct Desktops {
 }
 
 impl Desktops {
-    fn chosen(&self) -> Option<usize> {
-        usize::try_from(send(self.list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize)).ok()
-    }
-
-    fn choose(&self, i: usize) {
-        let state = LVIS_SELECTED | LVIS_FOCUSED;
-        let item = LVITEMW { stateMask: state, state, ..Default::default() };
-        send(self.list, LVM_SETITEMSTATE, i, &raw const item as isize);
-        send(self.list, LVM_ENSUREVISIBLE, i, 0);
-    }
-
-    fn takes_turns(&self, i: usize) -> bool {
-        send(self.list, LVM_GETITEMSTATE, i, LVIS_STATEIMAGEMASK as isize) as u32 >> 12 == 2
-    }
-
-    fn set_turns(&self, i: usize, on: bool) {
-        if self.takes_turns(i) != on {
-            let item = LVITEMW { stateMask: LVIS_STATEIMAGEMASK, state: if on { 2 << 12 } else { 1 << 12 }, ..Default::default() };
-            send(self.list, LVM_SETITEMSTATE, i, &raw const item as isize);
-        }
-    }
-
     /// Greys out what cannot be done with the desktop chosen.
     fn offer(&self) {
-        let (chosen, own) = (self.chosen(), self.own.borrow());
+        let (chosen, own) = (chosen(self.list), self.own.borrow());
         let theirs = chosen.is_some_and(|i| own.get(i) == Some(&false));
         enable(self.up, chosen.is_some_and(|i| i > 0));
         enable(self.down, chosen.is_some_and(|i| i + 1 < own.len()));
@@ -302,19 +369,17 @@ impl Desktops {
     fn show(&self, s: &Status) {
         // A name being typed is left alone: its own change comes back with the next status.
         let typing = send(self.list, LVM_GETEDITCONTROL, 0, 0) != 0;
-        let chosen = self.chosen();
+        let chosen = chosen(self.list);
         let count = self.names.borrow().len();
         if count != s.desktops.len() {
             send(self.list, LVM_DELETEALLITEMS, 0, 0);
             for (i, name) in s.desktops.iter().enumerate() {
-                let mut name = wide(name);
-                let item = LVITEMW { mask: LVIF_TEXT | LVIF_STATE, iItem: i as i32, pszText: name.as_mut_ptr(), ..Default::default() };
-                send(self.list, LVM_INSERTITEMW, 0, &raw const item as isize);
+                add_line(self.list, i, name);
             }
             // As wide as the list, less the bar that scrolls it once there is one.
             send(self.list, LVM_SETCOLUMNWIDTH, 0, LVSCW_AUTOSIZE_USEHEADER as isize);
             if let Some(i) = chosen {
-                self.choose(i.min(s.desktops.len().saturating_sub(1)));
+                choose(self.list, i.min(s.desktops.len().saturating_sub(1)));
             }
         } else if !typing {
             for (i, name) in s.desktops.iter().enumerate().filter(|(i, name)| self.names.borrow().get(*i) != Some(*name)) {
@@ -328,7 +393,7 @@ impl Desktops {
         }
         self.own.borrow_mut().clone_from(&s.builtin);
         for i in 0..s.desktops.len() {
-            self.set_turns(i, s.rotating.get(i).copied().unwrap_or(true));
+            set_checked(self.list, i, s.rotating.get(i).copied().unwrap_or(true));
         }
         self.offer();
     }
@@ -355,6 +420,7 @@ struct Contents {
     /// The font for the language's own script.
     own: Choice<Option<String>>,
     login: HWND,
+    plugins: Plugins,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
     panels_made: RefCell<Vec<(String, String)>>,
@@ -523,12 +589,7 @@ impl Contents {
         let rotation = f.choice(rotation_items(t, s.rotation), Change::Rotation);
         f.next(GROUP);
         f.label(t.settings_desktops, t);
-        let style = LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_EDITLABELS | WS_BORDER | WS_TABSTOP;
-        let list = f.control("SysListView32", t.settings_desktops, style, (MARGIN + LABELS, f.y, CONTROLS, LIST));
-        let extended = LVS_EX_CHECKBOXES | LVS_EX_DOUBLEBUFFER;
-        send(list, LVM_SETEXTENDEDLISTVIEWSTYLE, extended as usize, extended as isize);
-        // SAFETY: a control of our own.
-        unsafe { SetWindowTheme(list, wide("Explorer").as_ptr(), null()) };
+        let list = f.list(t.settings_desktops, LVS_EDITLABELS, (MARGIN + LABELS, f.y, CONTROLS, LIST));
         let column = LVCOLUMNW { mask: LVCF_WIDTH, cx: f.px(CONTROL), ..Default::default() };
         send(list, LVM_INSERTCOLUMNW, 0, &raw const column as isize);
         f.next(LIST + 8.0);
@@ -541,15 +602,15 @@ impl Contents {
         for (button, by) in [(up, -1), (down, 1)] {
             let (d, on_change) = (desktops.clone(), on_change.clone());
             f.on(button, 0, move || {
-                let Some(i) = d.chosen() else { return };
+                let Some(i) = chosen(d.list) else { return };
                 on_change(Change::MoveDesktop(i, by));
                 // It stays the one chosen, where it goes.
-                d.choose((i as i64 + by as i64).max(0) as usize);
+                choose(d.list, (i as i64 + by as i64).max(0) as usize);
             });
         }
         let d = desktops.clone();
         f.on(rename, 0, move || {
-            if let Some(i) = d.chosen() {
+            if let Some(i) = chosen(d.list) {
                 // SAFETY: a control of our own, which has to have the keyboard for this.
                 unsafe { SetFocus(d.list) };
                 send(d.list, LVM_EDITLABELW, i, 0);
@@ -557,7 +618,7 @@ impl Contents {
         });
         let (d, change) = (desktops.clone(), on_change.clone());
         f.on(delete, 0, move || {
-            if let Some(i) = d.chosen() {
+            if let Some(i) = chosen(d.list) {
                 change(Change::DeleteDesktop(i));
             }
         });
@@ -568,6 +629,16 @@ impl Contents {
         let mut f = Form { page: form(t.settings_notifications), k: scale, font, y: MARGIN, on_change, acts: &mut acts, number: &number };
         let claude = f.replies(t.claude_code, t.claude_notify, t.claude_sound, Change::Claude, t);
         let codex = f.replies(t.codex, t.codex_notify, t.codex_sound, Change::Codex, t);
+
+        let mut f = Form { page: form(t.plugins), k: scale, font, y: MARGIN, on_change, acts: &mut acts, number: &number };
+        let plugins = Plugins::new(&mut f, t, s.plugins.clone());
+        let open = f.control("BUTTON", t.plugins_open, WS_TABSTOP, (MARGIN, f.y, CONTROL, BUTTON));
+        let change = on_change.clone();
+        f.on(open, 0, move || change(Change::PluginsFolder));
+        f.next(LINE);
+        f.control("STATIC", t.plugins_note, PLAIN, (MARGIN, f.y, LABELS + CONTROLS, 52.0));
+        f.next(52.0 + 6.0);
+        tallest = tallest.max(f.y);
 
         // The tabs go round the pages, and the window round the tabs.
         let mut r = RECT { left: 0, top: 0, right: px(2.0 * MARGIN + LABELS + CONTROLS), bottom: px(tallest + MARGIN - 6.0) };
@@ -597,6 +668,7 @@ impl Contents {
             latin,
             own,
             login,
+            plugins,
             panels,
             panels_made: RefCell::new(s.panels.clone()),
             slider,
@@ -658,6 +730,9 @@ impl Contents {
             check(boxes[0], replies.notify);
             check(boxes[1], replies.sound);
         }
+        for (i, p) in s.plugins.iter().enumerate() {
+            set_checked(self.plugins.list, i, p.on);
+        }
     }
 
     fn show_brightness(&self, percent: u32) {
@@ -694,7 +769,7 @@ impl State {
         self.quiet.set(true);
         let now = self.contents();
         let tab = now.as_ref().map(|c| send(c.tabs, TCM_GETCURSEL, 0, 0).max(0) as usize);
-        if now.as_ref().is_none_or(|c| c.lang != s.lang || c.scale != scale) {
+        if now.as_ref().is_none_or(|c| c.lang != s.lang || c.scale != scale || !same_plugins(&c.plugins.made, &s.plugins)) {
             drop(now);
             self.contents.replace(None);
             let mut made = None;
@@ -784,7 +859,7 @@ impl State {
         Some(1)
     }
 
-    /// What the tabs and the list of desktops tell.
+    /// What the tabs and the lists of desktops and plugins tell.
     fn told(&self, page: HWND, l: LPARAM) -> Option<isize> {
         let c = self.contents()?;
         // SAFETY: Windows passes a structure that starts with this, and goes on as each code has it.
@@ -793,6 +868,16 @@ impl State {
             if from.hwndFrom == c.tabs && from.code == TCN_SELCHANGE {
                 c.turn_to(send(c.tabs, TCM_GETCURSEL, 0, 0).max(0) as usize);
                 return Some(1);
+            }
+            // Whether a line's checkbox was turned; one just added gets its first.
+            let turned = |item: &NMLISTVIEW| (item.uNewState ^ item.uOldState) & LVIS_STATEIMAGEMASK != 0 && item.uOldState & LVIS_STATEIMAGEMASK != 0;
+            if from.hwndFrom == c.plugins.list && from.code == LVN_ITEMCHANGED {
+                let item = &*(l as *const NMLISTVIEW);
+                if let Some(p) = c.plugins.made.get(item.iItem as usize).filter(|_| turned(item) && !self.quiet.get()) {
+                    (self.on_change)(Change::Plugin(p.id.clone(), is_checked(c.plugins.list, item.iItem as usize)));
+                }
+                c.plugins.describe();
+                return None;
             }
             if from.hwndFrom != c.desktops.list {
                 return None;
@@ -805,10 +890,9 @@ impl State {
             match from.code {
                 LVN_ITEMCHANGED => {
                     let item = &*(l as *const NMLISTVIEW);
-                    let turned = (item.uNewState ^ item.uOldState) & LVIS_STATEIMAGEMASK != 0 && item.uOldState & LVIS_STATEIMAGEMASK != 0;
                     if !self.quiet.get() && item.iItem >= 0 {
-                        if turned {
-                            (self.on_change)(Change::Rotating(item.iItem as usize, c.desktops.takes_turns(item.iItem as usize)));
+                        if turned(item) {
+                            (self.on_change)(Change::Rotating(item.iItem as usize, is_checked(c.desktops.list, item.iItem as usize)));
                         }
                         c.desktops.offer();
                     }
@@ -1029,13 +1113,13 @@ mod tests {
 
         // The desktops: which take turns, their order, and names but for FleetStrip's own.
         let d = &c.desktops;
-        assert_eq!([0, 1, 2].map(|i| d.takes_turns(i)), [true, false, true]);
-        d.set_turns(1, true);
+        assert_eq!([0, 1, 2].map(|i| is_checked(d.list, i)), [true, false, true]);
+        set_checked(d.list, 1, true);
         assert_eq!(took(), [Change::Rotating(1, true)]);
-        d.choose(2);
+        super::choose(d.list, 2);
         tells(4, d.up, 0);
         tells(4, d.delete, 0);
-        assert_eq!((took(), d.chosen()), (vec![Change::MoveDesktop(2, -1), Change::DeleteDesktop(1)], Some(1)));
+        assert_eq!((took(), chosen(d.list)), (vec![Change::MoveDesktop(2, -1), Change::DeleteDesktop(1)], Some(1)));
         let typed = |i: i32, name: &str| {
             let mut name = wide(name);
             // SAFETY: plain values, and a text that outlives the call.
@@ -1058,7 +1142,22 @@ mod tests {
         s.brightness = 40;
         w.show(&s);
         assert_eq!((took(), words(c.percent)), (vec![], "40%".to_string()));
-        assert_eq!((d.names.borrow().len(), d.takes_turns(3)), (4, true));
+        assert_eq!((d.names.borrow().len(), is_checked(d.list, 3)), (4, true));
+        // The plugins: on or off, what is said of the one chosen, and their folder.
+        let p = &c.plugins;
+        assert_eq!(([0, 1].map(|i| is_checked(p.list, i)), words(p.about)), ([true, false], "住在屏幕上".to_string()));
+        set_checked(p.list, 0, false);
+        super::choose(p.list, 1);
+        assert_eq!((took(), words(p.about)), (vec![Change::Plugin("fish".into(), false)], "需要别的版本".to_string()));
+        // SAFETY: a page of our own; the button comes after the list and what is said under it.
+        let open = unsafe { GetDlgItem(c.pages[6], GetDlgCtrlID(p.about) + 1) };
+        tells(6, open, 0);
+        assert_eq!(took(), [Change::PluginsFolder]);
+        // With another plugin it is made anew, on the tab it is on.
+        s.plugins.push(Offered { id: "snail".into(), name: "Snail".into(), ..Default::default() });
+        w.show(&s);
+        let c = w.state.contents().unwrap();
+        assert!(c.plugins.made.len() == 3 && is_checked(c.plugins.list, 0) && is_visible(c.pages[4]) && took().is_empty());
         // In another language it is made anew.
         s.lang = Lang::En;
         w.show(&s);

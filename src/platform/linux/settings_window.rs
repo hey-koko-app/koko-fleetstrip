@@ -1,7 +1,7 @@
 //! The settings window on Linux: a tab per subject, each a form of GTK's own
 //! controls, which work with the keyboard and screen readers as anywhere else.
 //! It is made when first opened, follows the settings while it is open, and is
-//! made again in another language.
+//! made again in another language, or when a plugin is added or removed.
 
 use super::fonts::font_in_use;
 use super::gtk::{self, Object};
@@ -9,7 +9,8 @@ use crate::config::{Appearance, BRIGHTNESS_MIN, Background, Language, Orientatio
 use crate::engine::Status;
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, snap};
+use crate::plugins::Offered;
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, font_items, panel_items, panel_text, rotation_items, same_plugins, snap};
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_int};
 use std::ptr::null_mut;
@@ -25,6 +26,14 @@ const CONTROL: c_int = 260;
 const LIST: c_int = 190;
 /// About how many characters wide a line of a note gets.
 const NOTE: c_int = 46;
+/// The same on the tab about plugins, whose list is this wide and high, and how
+/// far what is said of a plugin is in from its checkbox. A name longer than
+/// this many characters is cut, at its end: PANGO_ELLIPSIZE_END.
+const WIDE_NOTE: c_int = 64;
+const PLUGIN_NAME: c_int = 44;
+const CUT_END: c_int = 3;
+const PLUGINS: (c_int, c_int) = (480, 260);
+const PLUGIN_TEXT: c_int = 26;
 /// GDK_KEY_Escape, GTK_ICON_SIZE_MENU, and GTK_JUSTIFY_CENTER.
 const ESCAPE: u32 = 0xFF1B;
 const SMALL: c_int = 1;
@@ -364,7 +373,89 @@ impl About {
     }
 }
 
-/// The tabs and their controls, in one language.
+/// What the tab about plugins shows: a list of them, then what opens their folder, and how one is installed.
+struct Plugins {
+    column: Object,
+    /// A checkbox for each.
+    toggles: Vec<Object>,
+    #[cfg(test)]
+    open: Object,
+}
+
+impl Plugins {
+    fn new(t: &Strings, plugins: &[Offered], on_change: &OnChange, quiet: &Quiet) -> Self {
+        // SAFETY: as above; texts are copied, and all of it goes with the tabs.
+        unsafe {
+            let words = |text: &str, dim: bool| {
+                let words = gtk::gtk_label_new(gtk::text(text).as_ptr());
+                gtk::gtk_label_set_line_wrap(words, 1);
+                gtk::gtk_label_set_max_width_chars(words, WIDE_NOTE);
+                gtk::gtk_label_set_xalign(words, 0.0);
+                gtk::gtk_widget_set_halign(words, gtk::ALIGN_START);
+                if dim {
+                    gtk::gtk_style_context_add_class(gtk::gtk_widget_get_style_context(words), c"dim-label".as_ptr());
+                }
+                words
+            };
+            let list = gtk::gtk_box_new(1, LINES as c_int);
+            gtk::gtk_container_set_border_width(list, LINES);
+            let mut toggles = Vec::new();
+            for p in plugins {
+                let (one, title) = (gtk::gtk_box_new(1, 2), gtk::gtk_box_new(0, 8));
+                let toggle = gtk::gtk_check_button_new_with_label(gtk::text(&p.title()).as_ptr());
+                let name = gtk::gtk_bin_get_child(toggle);
+                gtk::gtk_label_set_ellipsize(name, CUT_END);
+                gtk::gtk_label_set_max_width_chars(name, PLUGIN_NAME);
+                let (quiet, on_change, id) = (quiet.clone(), on_change.clone(), p.id.clone());
+                gtk::on(toggle, c"toggled", move || {
+                    if !quiet.get() {
+                        on_change(Change::Plugin(id.clone(), is_on(toggle)));
+                    }
+                });
+                gtk::gtk_box_pack_start(title, toggle, 0, 0, 0);
+                gtk::gtk_box_pack_start(title, words(&p.version, true), 0, 0, 0);
+                gtk::gtk_box_pack_start(one, title, 0, 0, 0);
+                let about = Some((p.description.as_str(), true)).filter(|(d, _)| !d.is_empty());
+                for (text, dim) in about.into_iter().chain(p.trouble.as_deref().map(|why| (why, false))) {
+                    let line = words(text, dim);
+                    gtk::gtk_widget_set_margin_start(line, PLUGIN_TEXT);
+                    gtk::gtk_box_pack_start(one, line, 0, 0, 0);
+                }
+                gtk::gtk_box_pack_start(list, one, 0, 0, 0);
+                toggles.push(toggle);
+            }
+            if plugins.is_empty() {
+                gtk::gtk_box_pack_start(list, words(t.plugins_none, true), 0, 0, 0);
+            }
+            let frame = gtk::gtk_scrolled_window_new(null_mut(), null_mut());
+            // Never sideways, and down where it takes that; sunk in, as lists are.
+            gtk::gtk_scrolled_window_set_policy(frame, 2, 1);
+            gtk::gtk_scrolled_window_set_shadow_type(frame, 1);
+            gtk::gtk_scrolled_window_set_min_content_height(frame, PLUGINS.1);
+            gtk::gtk_widget_set_size_request(frame, PLUGINS.0, -1);
+            gtk::gtk_container_add(frame, list);
+
+            let column = gtk::gtk_box_new(1, LINES as c_int);
+            gtk::gtk_container_set_border_width(column, MARGIN);
+            gtk::gtk_widget_set_halign(column, gtk::ALIGN_CENTER);
+            let open = gtk::gtk_button_new_with_label(gtk::text(t.plugins_open).as_ptr());
+            gtk::gtk_widget_set_halign(open, gtk::ALIGN_START);
+            let on_change = on_change.clone();
+            gtk::on(open, c"clicked", move || on_change(Change::PluginsFolder));
+            for control in [frame, open, words(t.plugins_note, false)] {
+                gtk::gtk_box_pack_start(column, control, 0, 0, 0);
+            }
+            Self {
+                column,
+                toggles,
+                #[cfg(test)]
+                open,
+            }
+        }
+    }
+}
+
+/// The tabs and their controls, in one language and for the plugins there are.
 struct Contents {
     lang: Lang,
     tabs: Object,
@@ -379,6 +470,9 @@ struct Contents {
     /// The font for the language's own script.
     own: Choice<Option<String>>,
     login: Object,
+    plugins: Plugins,
+    /// The plugins there were when this was made.
+    plugins_made: Vec<Offered>,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
     panels_made: RefCell<Vec<(String, String)>>,
@@ -509,6 +603,10 @@ impl Contents {
         let claude = f.replies(t.claude_code, t.claude_notify, t.claude_sound, Change::Claude);
         let codex = f.replies(t.codex, t.codex_notify, t.codex_sound, Change::Codex);
 
+        let plugins = Plugins::new(t, &s.plugins, on_change, quiet);
+        // SAFETY: as above.
+        unsafe { gtk::gtk_notebook_append_page(tabs, plugins.column, gtk::gtk_label_new(gtk::text(t.plugins).as_ptr())) };
+
         Self {
             lang: s.lang,
             tabs,
@@ -521,6 +619,8 @@ impl Contents {
             latin,
             own,
             login,
+            plugins,
+            plugins_made: s.plugins.clone(),
             panels,
             panels_made: RefCell::new(s.panels.clone()),
             slider,
@@ -576,6 +676,9 @@ impl Contents {
             set_on(boxes[0], replies.notify);
             set_on(boxes[1], replies.sound);
         }
+        for (&toggle, p) in self.plugins.toggles.iter().zip(&s.plugins) {
+            set_on(toggle, p.on);
+        }
     }
 
     /// Shows whether the app starts at login; greyed out where it cannot.
@@ -607,7 +710,7 @@ impl State {
     /// Brings the window up to date with `s`.
     fn follow(&self, s: &Status) {
         self.quiet.set(true);
-        if self.contents().is_none_or(|c| c.lang != s.lang) {
+        if self.contents().is_none_or(|c| c.lang != s.lang || !same_plugins(&c.plugins_made, &s.plugins)) {
             let old = self.contents.replace(None);
             let made = Rc::new(Contents::new(s, &self.on_change, &self.quiet));
             let title = s.lang.strings().settings.trim_end_matches('…');
@@ -797,6 +900,17 @@ pub fn check() {
         gtk::gtk_widget_activate(fields[0]);
     }
     assert_eq!(took(), [Change::RenameDesktop(2, "Work".into())]);
+    // The plugins: on or off, and their folder.
+    assert_eq!(c.plugins.toggles.iter().map(|t| is_on(*t)).collect::<Vec<_>>(), [true, false]);
+    set_on(c.plugins.toggles[0], false);
+    // A button is pressed only where it shows.
+    unsafe {
+        gtk::gtk_notebook_set_current_page(c.tabs, 6);
+        gtk::gtk_widget_activate(c.plugins.open);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    gtk::settle();
+    assert_eq!(took(), [Change::Plugin("fish".into(), false), Change::PluginsFolder]);
     // It follows what is changed elsewhere, also the desktops there are.
     s.brightness = 30;
     s.desktops.remove(2);
@@ -806,7 +920,11 @@ pub fn check() {
     w.show(&s);
     assert_eq!((words(c.percent), c.desktops.fields.borrow().len(), c.rotation.values.borrow().contains(&7)), ("30%".into(), 0, true));
     assert_eq!(took(), []);
-    // In another language it is made again.
+    // With another plugin it is made again, on the tab it is on; also in another language.
+    s.plugins.push(Offered { id: "snail".into(), name: "Snail".into(), ..Default::default() });
+    w.show(&s);
+    let c = w.state.contents().unwrap();
+    assert_eq!((c.plugins.toggles.len(), unsafe { gtk::gtk_notebook_get_current_page(c.tabs) }, took()), (3, 6, vec![]));
     s.lang = Lang::En;
     w.show(&s);
     assert!(words(w.state.contents().unwrap().panel).starts_with("connected"));

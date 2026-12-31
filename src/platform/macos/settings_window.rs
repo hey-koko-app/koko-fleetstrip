@@ -1,13 +1,14 @@
 //! The settings window on macOS: a tab per subject in its toolbar, each a form
 //! of AppKit's own controls. It is made when first opened, follows the
 //! settings while it is open, and is made again in another language, or when
-//! a desktop is added or removed.
+//! a desktop or a plugin is added or removed.
 
 use crate::config::{Appearance, BRIGHTNESS_MIN, Background, FontSettings, Language, Orientation, ReplySettings, RotationSettings, WindowKind, WindowSettings};
 use crate::engine::{self, Status};
 use crate::i18n::{Lang, Strings};
 use crate::platform::{self, LoginItem};
-use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, snap};
+use crate::plugins::Offered;
+use crate::settings_window::{BRIGHTNESS_STEP, Change, ICON, Script, VERSION, backgrounds, same_plugins, snap};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -37,6 +38,12 @@ const LIST_ROWS: usize = 6;
 const LIST_INSET: f64 = 4.0;
 const LIST_GAP: f64 = 6.0;
 const ARROW: f64 = 22.0;
+/// In the list of plugins: how high it is at least and at most, the room round
+/// them and between them, and how far what is said of one is in from its checkbox.
+const PLUGINS: (f64, f64) = (150.0, 320.0);
+const PLUGIN_INSET: f64 = 12.0;
+const PLUGIN_GAP: f64 = 14.0;
+const PLUGIN_TEXT: f64 = 20.0;
 /// Room around a form, between a label and its control, between rows, and above a new group of rows.
 const MARGIN: f64 = 24.0;
 const GAP: f64 = 8.0;
@@ -659,36 +666,97 @@ type Rows = Rc<RefCell<Vec<Retained<NSStackView>>>>;
 /// A list of rows with a border, which scrolls once it holds more than `LIST_ROWS`.
 fn list(mtm: MainThreadMarker, rows: &[Retained<NSStackView>]) -> Retained<NSScrollView> {
     let views: Vec<&NSView> = rows.iter().map(|r| &**r as &NSView).collect();
-    let column = NSStackView::stackViewWithViews(&NSArray::from_slice(&views), mtm);
-    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    column.setAlignment(NSLayoutAttribute::Leading);
-    column.setSpacing(0.0);
+    let column = column(mtm, &views, 0.0);
     // Where it scrolls, room on the right for the scroller, which would otherwise come over the arrows.
     let right = if rows.len() > LIST_ROWS { 3.0 * LIST_INSET } else { LIST_INSET };
     column.setEdgeInsets(NSEdgeInsets { top: LIST_INSET, left: 2.0 * LIST_INSET, bottom: LIST_INSET, right });
-    column.setTranslatesAutoresizingMaskIntoConstraints(false);
     for row in rows {
         row.heightAnchor().constraintEqualToConstant(LIST_ROW).setActive(true);
         column.trailingAnchor().constraintEqualToAnchor_constant(&row.trailingAnchor(), right).setActive(true);
     }
+    let shown = if rows.len() > LIST_ROWS { LIST_ROWS as f64 + 0.5 } else { rows.len().max(1) as f64 };
+    // Room for the rows shown and the border; half a row more says there are more.
+    boxed(mtm, &column, CONTROLS, shown * LIST_ROW + 2.0 * LIST_INSET + 2.0)
+}
+
+/// A column in a box of this size with a border, which scrolls where the column is higher.
+fn boxed(mtm: MainThreadMarker, column: &NSStackView, width: f64, height: f64) -> Retained<NSScrollView> {
     let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
     scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
     scroll.setBorderType(NSBorderType::BezelBorder);
     scroll.setHasVerticalScroller(true);
     scroll.setAutohidesScrollers(true);
     scroll.setBackgroundColor(&NSColor::controlBackgroundColor());
-    scroll.setDocumentView(Some(&column));
+    scroll.setDocumentView(Some(column));
     let clip = scroll.contentView();
-    let shown = if rows.len() > LIST_ROWS { LIST_ROWS as f64 + 0.5 } else { rows.len().max(1) as f64 };
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
         column.topAnchor().constraintEqualToAnchor(&clip.topAnchor()),
         column.leadingAnchor().constraintEqualToAnchor(&clip.leadingAnchor()),
         column.trailingAnchor().constraintEqualToAnchor(&clip.trailingAnchor()),
-        scroll.widthAnchor().constraintEqualToConstant(CONTROLS),
-        // Room for the rows shown and the border; half a row more says there are more.
-        scroll.heightAnchor().constraintEqualToConstant(shown * LIST_ROW + 2.0 * LIST_INSET + 2.0),
+        // One that is lower than the box starts at its top all the same.
+        column.heightAnchor().constraintGreaterThanOrEqualToAnchor(&clip.heightAnchor()),
+        scroll.widthAnchor().constraintEqualToConstant(width),
+        scroll.heightAnchor().constraintEqualToConstant(height),
     ]));
     scroll
+}
+
+/// Views one under the other, their left edges in line.
+fn column(mtm: MainThreadMarker, views: &[&NSView], spacing: f64) -> Retained<NSStackView> {
+    let column = NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
+    column.setTranslatesAutoresizingMaskIntoConstraints(false);
+    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    column.setAlignment(NSLayoutAttribute::Leading);
+    column.setSpacing(spacing);
+    column
+}
+
+/// What the tab about plugins shows: a list of them, each with its checkbox of
+/// `toggles`, its version, and under that what it is and why it does not run;
+/// then the button `open`, and how one is installed. As wide as the other tabs' forms.
+fn plugins_column(mtm: MainThreadMarker, t: &Strings, plugins: &[Offered], toggles: &[Retained<NSButton>], open: &NSButton) -> Retained<NSStackView> {
+    let width = LABELS + GAP + CONTROLS;
+    // Beside the scroller, too.
+    let inside = width - 2.0 * PLUGIN_INSET - 2.0 * LIST_INSET;
+    let note = |text: &str, wide: f64| {
+        let note = small(mtm, text);
+        note.setPreferredMaxLayoutWidth(wide);
+        note
+    };
+    let rows: Vec<Retained<NSStackView>> = plugins.iter().zip(toggles).map(|(p, toggle)| {
+        let version = note(&p.version, inside);
+        let title = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&**toggle as &NSView, &version]), mtm);
+        title.setAlignment(NSLayoutAttribute::FirstBaseline);
+        title.setSpacing(GAP);
+        title.widthAnchor().constraintLessThanOrEqualToConstant(inside).setActive(true);
+        let about = Some(note(&p.description, inside - PLUGIN_TEXT)).filter(|_| !p.description.is_empty());
+        let trouble = p.trouble.as_ref().map(|why| {
+            let trouble = note(why, inside - PLUGIN_TEXT);
+            trouble.setTextColor(Some(&NSColor::systemOrangeColor()));
+            trouble
+        });
+        let under: Vec<_> = about.iter().chain(&trouble).map(|text| {
+            let line = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&**text as &NSView]), mtm);
+            line.setEdgeInsets(NSEdgeInsets { top: 0.0, left: PLUGIN_TEXT, bottom: 0.0, right: 0.0 });
+            line
+        }).collect();
+        let views: Vec<&NSView> = std::iter::once(&title).chain(&under).map(|v| &**v as &NSView).collect();
+        let row = column(mtm, &views, GAP / 2.0);
+        row.setHuggingPriority_forOrientation(750.0, NSLayoutConstraintOrientation::Vertical);
+        row
+    }).collect();
+    let none = note(t.plugins_none, inside);
+    let mut views: Vec<&NSView> = if rows.is_empty() { vec![&none] } else { rows.iter().map(|r| &**r as &NSView).collect() };
+    // Takes the room left over, which would go into the rows.
+    let rest = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+    views.push(&rest);
+    let list = column(mtm, &views, PLUGIN_GAP);
+    list.setCustomSpacing_afterView(0.0, views[views.len() - 2]);
+    list.setEdgeInsets(NSEdgeInsets { top: PLUGIN_INSET, left: PLUGIN_INSET, bottom: PLUGIN_INSET, right: PLUGIN_INSET });
+    let height = (list.fittingSize().height + 2.0).clamp(PLUGINS.0, PLUGINS.1);
+    let all = column(mtm, &[&boxed(mtm, &list, width, height), open, &note(t.plugins_note, width)], ROWS);
+    all.widthAnchor().constraintEqualToConstant(width).setActive(true);
+    all
 }
 
 /// The tabs and their controls, in one language and for one list of desktops.
@@ -708,6 +776,9 @@ struct Contents {
     /// The font for the language's own script.
     own: Choice<Option<String>>,
     login: Retained<NSButton>,
+    /// A checkbox for each of the plugins there were when this was made.
+    plugins: Vec<Retained<NSButton>>,
+    plugins_made: Vec<Offered>,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
     panels_made: RefCell<Vec<(String, String)>>,
@@ -826,6 +897,13 @@ impl Contents {
         replies.new_group();
         replies.under(&codex.sound);
 
+        let mut plugins = Vec::new();
+        for p in &s.plugins {
+            let id = p.id.clone();
+            plugins.push(make.toggle(&p.title(), move |on| Change::Plugin(id.clone(), on)));
+        }
+        let plugins_column = plugins_column(mtm, t, &s.plugins, &plugins, &make.button(t.plugins_open, Change::PluginsFolder));
+
         let general_form = general.grid.clone();
         let general_tab = general.tab(t.settings_general, "gearshape");
         let tabs = NSTabViewController::new(mtm);
@@ -837,6 +915,7 @@ impl Contents {
             floating.tab(t.floating_window, "macwindow"),
             desktops.tab(t.settings_desktops, "rectangle.stack"),
             replies.tab(t.settings_notifications, "bell"),
+            tab(mtm, &plugins_column, t.plugins, "puzzlepiece.extension"),
         ] {
             tabs.addTabViewItem(&tab);
         }
@@ -853,6 +932,8 @@ impl Contents {
             latin,
             own,
             login,
+            plugins,
+            plugins_made: s.plugins.clone(),
             panels,
             panels_made: RefCell::new(s.panels.clone()),
             brightness,
@@ -914,6 +995,9 @@ impl Contents {
         }
         self.claude.show(s.claude);
         self.codex.show(s.codex);
+        for (toggle, p) in self.plugins.iter().zip(&s.plugins) {
+            check(toggle, p.on);
+        }
     }
 }
 
@@ -1036,7 +1120,7 @@ impl SettingsWindow {
 
     fn follow(&mut self, s: &Status) {
         let Some(open) = &mut self.open else { return };
-        if open.contents.lang != s.lang || open.contents.desktops != s.desktops.len() {
+        if open.contents.lang != s.lang || open.contents.desktops != s.desktops.len() || !same_plugins(&open.contents.plugins_made, &s.plugins) {
             let tab = open.contents.tabs.selectedTabViewItemIndex();
             open.contents = Contents::new(open.window.mtm(), s, self.on_change.clone());
             self.put_contents(tab);

@@ -4,6 +4,7 @@
 
 use crate::config::{Appearance, Background, FontSettings, Language, Orientation, ReplySettings, WindowKind};
 use crate::i18n::{Lang, Strings};
+use crate::plugins::Offered;
 
 /// Which FleetStrip this is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -23,6 +24,10 @@ pub enum Change {
     /// The font for one of the scripts, by its family name; None to ask for one not listed.
     Font(Script, Option<String>),
     StartAtLogin(bool),
+    /// Turns the plugin of this ID on or off.
+    Plugin(String, bool),
+    /// Opens the folder plugins are put into.
+    PluginsFolder,
     /// Opens the settings file.
     OpenFile,
     /// Opens the page where a tip can be left.
@@ -207,6 +212,12 @@ pub fn backgrounds(t: &Strings) -> Vec<(Background, String)> {
     all.map(|b| (b, (t.background_name)(b).to_string())).collect()
 }
 
+/// Whether the window made for the plugins `made` can show those there are `now`: the same ones, on or off.
+pub fn same_plugins(made: &[Offered], now: &[Offered]) -> bool {
+    let all = |o: &[Offered]| o.iter().map(|p| Offered { on: false, ..p.clone() }).collect::<Vec<_>>();
+    all(made) == all(now)
+}
+
 /// The brightness slider's steps, in percent.
 pub const BRIGHTNESS_STEP: u32 = 5;
 
@@ -299,7 +310,10 @@ pub fn status() -> crate::engine::Status {
         rotating: vec![true, false, true],
         builtin: vec![true, true, false],
         codex: Default::default(),
-        plugins: Vec::new(),
+        plugins: vec![
+            Offered { id: "fish".into(), name: "小鱼".into(), description: "住在屏幕上".into(), version: "1.2".into(), on: true, trouble: None },
+            Offered { id: "crab".into(), name: "螃蟹".into(), trouble: Some("需要别的版本".into()), ..Default::default() },
+        ],
     }
 }
 

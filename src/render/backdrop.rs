@@ -114,8 +114,7 @@ impl Canvas {
     fn move_scene_on(&mut self) {
         let Some(b) = &self.backdrop else { return };
         self.pixmap.data_mut().copy_from_slice(b.ground.data());
-        scene::stirring(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
-        scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at);
+        scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
         if let Some(front) = &b.front {
             lay(&mut self.pixmap, front, (0, 1.0));
         }
@@ -155,13 +154,10 @@ impl Canvas {
         self.pixmap.data_mut().copy_from_slice(b.sharp.data());
         lay(&mut self.pixmap, ground, (0, going.1));
         lay(&mut self.pixmap, &b.ground, (0, coming.1));
-        if scene::stirs(b.season) {
-            // As open as the cards of both leave it, each as far as it is there.
-            let left = |open: u8, there: f32| 1.0 - (255 - open) as f32 / 255.0 * there;
-            let open: Vec<u8> = open.iter().zip(&b.open).map(|(&a, &z)| (255.0 * left(a, going.1) * left(z, coming.1)) as u8).collect();
-            scene::stirring(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&open));
-        }
-        scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at);
+        // As open as the cards of both leave it, each as far as it is there.
+        let left = |open: u8, there: f32| 1.0 - (255 - open) as f32 / 255.0 * there;
+        let open: Vec<u8> = open.iter().zip(&b.open).map(|(&a, &z)| (255.0 * left(a, going.1) * left(z, coming.1)) as u8).collect();
+        scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&open));
         lay(&mut self.pixmap, front, going);
         lay(&mut self.pixmap, next, coming);
     }
@@ -328,7 +324,7 @@ mod tests {
     fn a_desktop_begins_to_go_and_ends_its_coming_without_a_jump() {
         let off = |a: &Pixmap, b: &Pixmap| a.data().iter().zip(b.data()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         for season in Season::ALL {
-            // Large enough for the cherry branches.
+            // Large enough for the branches.
             let mut c = Canvas::scaled(1920, 400, 0.25).unwrap();
             c.set_theme(Theme::on(Mode::Dark, true));
             c.set_scene(Some(season), 5.0);

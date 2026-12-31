@@ -189,9 +189,9 @@ blurred, and all of it between them.
 | | Dark | Light |
 |---|---|---|
 | **Spring** | Cherry blossoms by moonlight, stirring in a light breeze, petals falling | The same by day |
-| **Summer** | The Milky Way, twinkling stars and fireflies | Clouds, dandelion fluff and a few green leaves on the wind |
-| **Autumn** | Sunset over the hills, maple leaves falling | The same by day |
-| **Winter** | Northern lights over a snowy wood, snow falling | The same by day |
+| **Summer** | Branches in leaf before the Milky Way, twinkling stars and fireflies | Branches in leaf, clouds passing behind them, dandelion fluff and a few green leaves on the wind |
+| **Autumn** | Maple branches in red and gold, sunset over the hills, leaves falling | The same by day |
+| **Winter** | Bare branches with snow on them, northern lights over a snowy wood, snow falling | The same by day, without the lights |
 
 **Match the Season** shows the season it is, from the solar terms the Chinese
 calendar begins them on: spring from early February, summer from early May,

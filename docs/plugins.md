@@ -59,7 +59,7 @@ top left corner; the strip is 1920 × 400 of them.
   settings file names it, and its `x`, `y`, `width` and `height`. `texts` are where texts are, and
   `marks` where anything is drawn on the cards, texts too, in blocks of about 10 units: each
   `[x, y, width, height]`. `perches` are what there is to sit on between the cards, such as the
-  branches of the spring background: `[x, y, x, y]`, their left and right ends. Texts
+  branches of a season's background: `[x, y, x, y]`, their left and right ends. Texts
   and marks that changed on the same cards are told every ten seconds at most.
 - `{"type":"others","places":[{"x":420,"y":290,"width":92,"height":91,"first":true}]}`: where the
   pictures of the other plugins stay, so that they need not stand in each other's way: by what each

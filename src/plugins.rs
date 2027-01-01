@@ -48,6 +48,8 @@ const CALLING: Duration = Duration::from_secs(20);
 /// Pictures that are about one place for so long, their foot within so many units, stay there: others are told.
 const STAYS: Duration = Duration::from_secs(1);
 const ABOUT: f32 = 24.0;
+/// How soon one says how it looks once it is picked up.
+const AT_ONCE: Duration = Duration::from_millis(300);
 /// How long one may take to end once its standard input is closed.
 const LEAVE: Duration = Duration::from_secs(2);
 
@@ -91,6 +93,8 @@ enum Hears {
     Others,
     /// That it is picked up with the mouse, which it cannot be otherwise.
     Drags,
+    /// That a window it is on goes elsewhere, which it does not go along with otherwise.
+    Rides,
     #[serde(other)]
     Other,
 }
@@ -312,8 +316,17 @@ enum Tell<'a> {
     },
     /// It was picked up with the mouse at (x, y), where its foot is, and goes where that goes.
     Grabbed { x: i32, y: i32 },
-    /// It was let go with its foot at (x, y).
-    Dropped { x: i32, y: i32 },
+    /// It was let go with its foot at (x, y), or thrown there from where it stood.
+    Dropped {
+        x: i32,
+        y: i32,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        thrown: bool,
+    },
+    /// What it is on goes elsewhere now, and it with that: it had better stay on it until told how far that was.
+    Moving,
+    /// What it is on went so far, and it with that: all it said is so far from where it said it.
+    Carried { x: f32, y: f32 },
 }
 
 /// A plugin picked up with the mouse, on the computer's screen.
@@ -322,6 +335,19 @@ struct Held {
     foot: (f32, f32),
     /// It was let go, and is to say where it goes from there.
     let_go: bool,
+    /// So many times it has still to say how it looks as it is held, which one that was told so
+    /// does at once; and when it was told.
+    awaited: u32,
+    told: Instant,
+}
+
+/// A place on the stage where what stands there goes along with a card, so far from where that was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moved {
+    pub place: Rect,
+    pub by: (f32, f32),
+    /// It is also for what holds on to the card beside or below it: for that, no edge to stand on counts.
+    pub beside: bool,
 }
 
 /// What a plugin says, a line of JSON each.
@@ -344,13 +370,16 @@ pub struct Step {
     /// Not worth a picture of its own: shown with the next one there is.
     #[serde(default)]
     lazy: bool,
+    /// It holds on to the side of a card, or hangs from it, rather than stand there.
+    #[serde(default)]
+    holds: bool,
     show: Vec<Show>,
 }
 
 impl Step {
     #[cfg(test)]
     pub fn new(at: u64, show: Vec<Show>) -> Self {
-        Self { at, lazy: false, show }
+        Self { at, lazy: false, holds: false, show }
     }
 }
 
@@ -450,6 +479,24 @@ struct Film {
     shown: Option<usize>,
     /// Where the cards were when it was said.
     cards: Vec<Rect>,
+    /// From which step to which its first foot is in one place for a while, and whether it holds on to something there.
+    rests: Vec<(usize, usize, bool)>,
+}
+
+/// From which step to which the first foot is in one place for a while, in their order, and whether it holds on there.
+fn rests(steps: &[Step]) -> Vec<(usize, usize, bool)> {
+    /// In milliseconds. The last one is there from then on.
+    const WHILE: u64 = 250;
+    let foot = |i: usize| steps[i].show.first().map(|s| (s.x, s.y));
+    let (mut all, mut from) = (Vec::new(), 0);
+    while from < steps.len() {
+        let next = (from + 1..steps.len()).find(|&i| foot(i) != foot(from)).unwrap_or(steps.len());
+        if foot(from).is_some() && (next == steps.len() || steps[next].at - steps[from].at >= WHILE) {
+            all.push((from, next - 1, steps[from..next].iter().any(|s| s.holds)));
+        }
+        from = next;
+    }
+    all
 }
 
 impl Film {
@@ -527,6 +574,10 @@ struct Running {
     /// When one of its pictures was clicked, until it answered by opening something.
     clicked: Option<Instant>,
     held: Option<Held>,
+    /// How far it was from where it said as it said the last of that, in the middle of a movement.
+    entry: (f32, f32),
+    /// It was told that what it is on goes elsewhere, and is to be told how far that was.
+    rides: bool,
 }
 
 impl Running {
@@ -554,6 +605,8 @@ impl Running {
             others: Vec::new(),
             clicked: None,
             held: None,
+            entry: (0.0, 0.0),
+            rides: false,
         })
     }
 
@@ -687,6 +740,8 @@ pub struct Host {
     /// What each was told last: where things are, or None while nothing is seen.
     stage: Option<Stage>,
     callers: Callers,
+    /// What goes along with cards on their way.
+    moved: Vec<Moved>,
 }
 
 impl Host {
@@ -704,6 +759,7 @@ impl Host {
             hear: Arc::new(hear),
             stage: None,
             callers: Callers::new(),
+            moved: Vec::new(),
         }
     }
 
@@ -806,8 +862,15 @@ impl Host {
             Heard::Play(steps, since) => {
                 let cards = self.stage.iter().flat_map(|s| &s.cards).map(|c| Rect::new(c.x, c.y, c.width, c.height)).collect();
                 // Let go before that, it is where it says again.
-                self.running[i].held.take_if(|h| h.let_go);
-                self.running[i].film = Some(Film { since, steps, shown: None, cards });
+                let r = &mut self.running[i];
+                let held = r.held.is_some();
+                r.held.take_if(|h| h.let_go && (h.awaited == 0 || since > h.told + AT_ONCE));
+                if let Some(h) = &mut r.held {
+                    h.awaited = h.awaited.saturating_sub(1);
+                }
+                let entry = if held { (0.0, 0.0) } else { self.carried(&self.running[i], since) };
+                let film = Film { since, rests: rests(&steps), steps, shown: None, cards };
+                (self.running[i].entry, self.running[i].film) = (entry, Some(film));
                 self.turns += 1;
                 self.running[i].stays = self.running[i].stays(self.turns);
                 self.tell_others();
@@ -904,20 +967,114 @@ impl Host {
     /// Returns false if it cannot be picked up.
     pub fn hold(&mut self, number: u64, (x, y): (f32, f32)) -> bool {
         let Some(r) = self.running.iter_mut().find(|r| r.number == number && r.plugin.manifest.hears.contains(&Hears::Drags)) else { return false };
+        let (mut awaited, mut told) = r.held.as_ref().map_or((0, Instant::now()), |h| (h.awaited, h.told));
         if r.held.as_ref().is_none_or(|h| h.let_go) {
             r.tell(&Tell::Grabbed { x: x.round() as i32, y: y.round() as i32 });
+            (awaited, told) = (awaited + 1, Instant::now());
         }
-        r.held = Some(Held { foot: (x, y), let_go: false });
+        r.held = Some(Held { foot: (x, y), let_go: false, awaited, told });
+        r.rides = false;
         true
     }
 
     /// Lets it go. It stays there until it says what it does then.
     pub fn let_go(&mut self, number: u64) {
+        self.drop_it(number, false);
+    }
+
+    fn drop_it(&mut self, number: u64, thrown: bool) {
         let Some(r) = self.running.iter_mut().find(|r| r.number == number) else { return };
         let Some(held) = r.held.as_mut().filter(|h| !h.let_go) else { return };
         held.let_go = true;
         let (x, y) = held.foot;
-        r.tell(&Tell::Dropped { x: x.round() as i32, y: y.round() as i32 });
+        r.tell(&Tell::Dropped { x: x.round() as i32, y: y.round() as i32, thrown });
+    }
+
+    /// Has what is at these places go along with cards on their way, so far from where they were.
+    pub fn carry(&mut self, moved: Vec<Moved>) {
+        self.moved = moved;
+    }
+
+    /// How far a plugin is at `now` from where it says it is, as it is on a card on its way, is
+    /// going there, or leaves it: the nearer to that, the more of its way.
+    fn carried(&self, r: &Running, now: Instant) -> (f32, f32) {
+        let none = (0.0, 0.0);
+        let Some(film) = r.film.as_ref().filter(|_| r.held.is_none() && r.plugin.manifest.hears.contains(&Hears::Rides)) else { return none };
+        if self.moved.is_empty() && r.entry == none {
+            return none;
+        }
+        let (Some(i), foot) = (film.step(now), |i: usize| film.steps[i].show.first().map_or((0.0, 0.0), |s| (s.x, s.y))) else { return none };
+        // Where it rests, and how far it goes along there.
+        let rest = |n: usize| {
+            let (from, _, holds) = film.rests[n];
+            let (x, y) = foot(from);
+            let on = self.moved.iter().find(|m| (m.beside || !holds) && m.place.contains(x, y));
+            ((x, y), on.map_or(none, |m| m.by))
+        };
+        let next = film.rests.iter().position(|(_, to, _)| *to >= i);
+        if let Some(n) = next.filter(|n| film.rests[*n].0 <= i) {
+            return rest(n).1;
+        }
+        let before = next.unwrap_or(film.rests.len()).checked_sub(1).map(rest);
+        let (left, leaving) = before.unwrap_or((foot(0), r.entry));
+        let Some((goal, coming)) = next.map(rest) else { return leaving };
+        let on = film.glide(now);
+        let at = (foot(i).0 + on.0, foot(i).1 + on.1);
+        let far = |a: (f32, f32)| (a.0 - at.0).hypot(a.1 - at.1);
+        let p = far(left) / (far(left) + far(goal)).max(0.01);
+        (leaving.0 + (coming.0 - leaving.0) * p, leaving.1 + (coming.1 - leaving.1) * p)
+    }
+
+    /// Tells those so, once, that are on a card on its way at `now`, and not just leaving it or coming to it.
+    pub fn board(&mut self, now: Instant) {
+        let stays = |f: &Film| f.step(now).is_some_and(|i| f.rests.iter().any(|(from, to, _)| (*from..=*to).contains(&i)));
+        for i in 0..self.running.len() {
+            let r = &self.running[i];
+            if !r.rides && r.film.as_ref().is_some_and(stays) && self.carried(r, now) != (0.0, 0.0) {
+                let r = &mut self.running[i];
+                r.rides = true;
+                r.tell(&Tell::Moving);
+            }
+        }
+    }
+
+    /// Whether one goes along with a card at `now`.
+    pub fn rides(&self, now: Instant) -> bool {
+        self.running.iter().any(|r| self.carried(r, now) != (0.0, 0.0))
+    }
+
+    /// The cards stay where they are now: what went along is there, and told so.
+    pub fn arrive(&mut self, now: Instant) {
+        let far: Vec<(f32, f32)> = self.running.iter().map(|r| self.carried(r, now)).collect();
+        for (r, (x, y)) in self.running.iter_mut().zip(far) {
+            r.entry = (0.0, 0.0);
+            if !std::mem::take(&mut r.rides) && (x, y) == (0.0, 0.0) {
+                continue;
+            }
+            let steps = r.film.iter_mut().flat_map(|f| &mut f.steps);
+            steps.flat_map(|s| &mut s.show).for_each(|s| (s.x, s.y) = (s.x + x, s.y + y));
+            for s in &mut r.stays {
+                (s.foot.0, s.foot.1, s.area.x, s.area.y) = (s.foot.0 + x, s.foot.1 + y, s.area.x + x, s.area.y + y);
+            }
+            r.tell(&Tell::Carried { x, y });
+        }
+        self.moved.clear();
+    }
+
+    /// Throws off all that goes along with a card at `now`: they are to see where they come down. To be told
+    /// where things are after `hold`, and let go after that: see `throw`.
+    pub fn shake(&mut self, now: Instant) -> Vec<u64> {
+        let on = |r: &&Running| self.carried(r, now) != (0.0, 0.0);
+        let all: Vec<(u64, (f32, f32))> = self.running.iter().filter(on).filter_map(|r| Some((r.number, self.foot(r.number, now)?))).collect();
+        for &(number, foot) in &all {
+            self.hold(number, foot);
+        }
+        all.into_iter().map(|(number, _)| number).collect()
+    }
+
+    /// Lets one go that was shaken off.
+    pub fn throw(&mut self, number: u64) {
+        self.drop_it(number, true);
     }
 
     /// Whether the plugin whose run is `number` may open a session: once for
@@ -951,8 +1108,9 @@ impl Host {
             step.into_iter().flat_map(move |(film, step)| {
                 // Held, all of it is moved so that its first foot is where that is, before all cards.
                 let held = r.held.as_ref().zip(step.show.first()).map(|(h, first)| (h.foot.0 - first.x, h.foot.1 - first.y));
+                let carried = if held.is_none() { self.carried(r, now) } else { (0.0, 0.0) };
                 step.show.iter().filter_map(move |show| {
-                    let (by, behind) = held.map_or_else(|| ((0.0, 0.0), film.before(show)), |by| (by, Vec::new()));
+                    let (by, behind) = held.map_or_else(|| (carried, film.before(show)), |by| (by, Vec::new()));
                     Some(Shown { by: r, sprite: r.pictures.get(&show.picture)?, show, at: (show.x + by.0, show.y + by.1), behind })
                 })
             })
@@ -1029,16 +1187,16 @@ mod tests {
 
     #[test]
     fn what_moves_is_on_its_way_between_two_steps() {
-        let to = |at, x: f32| Step { at, lazy: false, show: vec![Show { picture: "a".into(), x, y: 2.0 * x, flip: false, tall: 1.0, behind: Vec::new() }] };
+        let to = |at, x: f32| Step { at, lazy: false, holds: false, show: vec![Show { picture: "a".into(), x, y: 2.0 * x, flip: false, tall: 1.0, behind: Vec::new() }] };
         let since = Instant::now();
         // It walks, leaves the picture for another place, rests there, and has gone a little further after that.
-        let film = Film { since, steps: vec![to(0, 0.0), to(40, 10.0), to(80, 400.0), to(120, 400.0), to(900, 404.0)], shown: None, cards: Vec::new() };
+        let film = Film { since, steps: vec![to(0, 0.0), to(40, 10.0), to(80, 400.0), to(120, 400.0), to(900, 404.0)], shown: None, cards: Vec::new(), rests: Vec::new() };
         let by = |ms| film.glide(since + Duration::from_millis(ms));
         assert_eq!([by(0), by(20), by(60), by(100), by(500), by(2000)], [(0.0, 0.0), (5.0, 10.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]);
     }
 
     fn step(at: u64, lazy: bool) -> Step {
-        Step { at, lazy, show: vec![Show { picture: "a".into(), x: 1.0, y: 2.0, flip: false, tall: 1.0, behind: Vec::new() }] }
+        Step { at, lazy, holds: false, show: vec![Show { picture: "a".into(), x: 1.0, y: 2.0, flip: false, tall: 1.0, behind: Vec::new() }] }
     }
 
     #[test]
@@ -1077,7 +1235,7 @@ mod tests {
     #[test]
     fn a_film_shows_each_step_from_its_time_on() {
         let since = Instant::now();
-        let mut f = Film { since, steps: vec![step(100, false), step(200, true), step(300, false)], shown: None, cards: Vec::new() };
+        let mut f = Film { since, steps: vec![step(100, false), step(200, true), step(300, false)], shown: None, cards: Vec::new(), rests: Vec::new() };
         let at = |ms| since + Duration::from_millis(ms);
         assert_eq!((f.step(at(99)), f.step(at(100)), f.step(at(250)), f.step(at(5000))), (None, Some(0), Some(1), Some(2)));
         assert_eq!(f.due(), Some(at(100)));
@@ -1093,12 +1251,12 @@ mod tests {
         let since = Instant::now();
         // Still but for a blink, then a second's movement.
         let steps = [0, 1000, 1042, 1167].into_iter().chain((0..24).map(|i| 3000 + i * 42)).map(|t| step(t, false)).collect();
-        let f = Film { since, steps, shown: None, cards: Vec::new() };
+        let f = Film { since, steps, shown: None, cards: Vec::new(), rests: Vec::new() };
         let flows = |ms| f.flows(since + Duration::from_millis(ms));
         assert_eq!([500, 1050, 2500, 3200, 3700, 4500].map(flows), [false, false, false, true, true, false]);
         // Waving in place, each pose for two or three pictures.
         let steps = (0..12).map(|i| step(i * 95, false)).collect();
-        assert!(Film { since, steps, shown: None, cards: Vec::new() }.flows(since + Duration::from_millis(500)));
+        assert!(Film { since, steps, shown: None, cards: Vec::new(), rests: Vec::new() }.flows(since + Duration::from_millis(500)));
     }
 
     #[test]
@@ -1161,7 +1319,7 @@ mod tests {
         let spot = Sprite::from_png(&spot.encode_png().unwrap(), 4.0, (2.0, 4.0)).unwrap();
         let (n, now) = (host.runs, Instant::now());
         host.heard(n, Heard::Picture("spot".into(), spot));
-        host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: vec![Show { picture: "spot".into(), x: 50.0, y: 20.0, flip: false, tall: 1.0, behind: Vec::new() }] }], now));
+        host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, holds: false, show: vec![Show { picture: "spot".into(), x: 50.0, y: 20.0, flip: false, tall: 1.0, behind: Vec::new() }] }], now));
         assert!(!host.clicked((50.0, 21.0), now, 1) && !host.may_open(n) && host.clicked((49.0, 18.0), now, 1));
         // It may open a session then, once.
         assert!(!host.may_open(n + 1) && host.may_open(n) && !host.may_open(n));
@@ -1171,7 +1329,7 @@ mod tests {
         let half = Show { picture: "spot".into(), x: 9.0, y: 8.0, flip: false, tall: 1.0, behind: vec![0, 7] };
         let card = Card { widget: "claude".into(), x: 0.0, y: 0.0, width: 9.0, height: 9.0 };
         host.set_stage(Some(Stage { width: 100, height: 50, cards: vec![card], ..Default::default() }));
-        host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: vec![half] }], now));
+        host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, holds: false, show: vec![half] }], now));
         assert!(!host.clicked((8.0, 6.0), now, 0) && host.clicked((10.0, 6.0), now, 0));
         // Looking again changes nothing; turned off, it is let go and ends by itself.
         assert!(!host.look(&on, Lang::ZhHans) && host.look(&[], Lang::ZhHans) && !host.any());
@@ -1194,7 +1352,7 @@ mod tests {
         let png = tiny_skia::Pixmap::new(20, 40).unwrap().encode_png().unwrap();
         host.heard(n, Heard::Picture("a".into(), Sprite::from_png(&png, 10.0, (4.0, 18.0)).unwrap()));
         let show = |x: f32, y: f32| Show { picture: "a".into(), x, y, flip: false, tall: 1.0, behind: vec![0] };
-        let goes = |host: &mut Host, x: f32| host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: vec![show(x, 40.0), show(x + 5.0, 30.0)] }], now));
+        let goes = |host: &mut Host, x: f32| host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, holds: false, show: vec![show(x, 40.0), show(x + 5.0, 30.0)] }], now));
         let card = Card { widget: "claude".into(), x: 0.0, y: 0.0, width: 90.0, height: 90.0 };
         host.set_stage(Some(Stage { width: 100, height: 50, cards: vec![card], ..Default::default() }));
         goes(&mut host, 50.0);
@@ -1229,6 +1387,67 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A plugin on a card that goes elsewhere goes along, comes to it or leaves it, and is told in the end.
+    #[cfg(unix)]
+    #[test]
+    fn a_plugin_goes_along_with_what_it_is_on() {
+        let dir = folder("rides", &JSON.replace("weather", "drags\",\"rides"), "#!/bin/sh\ncat > heard\n");
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        host.look(&["fish".to_string()], Lang::En);
+        let (n, t0) = (host.runs, Instant::now());
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let png = tiny_skia::Pixmap::new(20, 40).unwrap().encode_png().unwrap();
+        host.heard(n, Heard::Picture("a".into(), Sprite::from_png(&png, 10.0, (4.0, 18.0)).unwrap()));
+        host.set_stage(Some(Stage { width: 900, height: 500, ..Default::default() }));
+        // On the card from the start, off to the floor in four steps, there for a second, and back.
+        let to = |ms, x: f32, y: f32| Step { at: ms, lazy: false, holds: false, show: vec![Show { picture: "a".into(), x, y, flip: false, tall: 1.0, behind: Vec::new() }] };
+        let film = || vec![to(0, 100.0, 50.0), to(1000, 100.0, 150.0), to(1040, 100.0, 250.0), to(1080, 100.0, 350.0), to(1120, 100.0, 450.0), to(2120, 100.0, 350.0), to(2160, 100.0, 50.0)];
+        host.heard(n, Heard::Play(film(), t0));
+        let foot = |host: &Host, ms| host.foot(n, at(ms)).unwrap();
+        let moved = |x: f32, y: f32| vec![Moved { place: Rect::new(0.0, 40.0, 200.0, 20.0), by: (x, y), beside: false }];
+        assert!(foot(&host, 10) == (100.0, 50.0) && !host.rides(at(10)));
+        host.board(at(10));
+        host.carry(moved(40.0, 20.0));
+        assert!(foot(&host, 10) == (140.0, 70.0) && host.rides(at(10)));
+        // On it, it is told so, once; not while it leaves it, or is on the floor.
+        [1040, 1500, 10, 20].into_iter().for_each(|ms| host.board(at(ms)));
+        // The further it is from it, the less it goes along; on the floor it does not, and comes to where the card is now.
+        let off = |ms| { let (x, y) = foot(&host, ms); (x - 100.0, y - film().iter().rev().find(|s| s.at <= ms).unwrap().show[0].y) };
+        let (near, far) = (off(1000), off(1080));
+        assert!((near.0 - 30.0).abs() < 0.1 && (near.1 - 15.0).abs() < 0.1 && (far.0 - 10.0).abs() < 0.1, "{near:?} {far:?}");
+        assert!(off(1500) == (0.0, 0.0) && !host.rides(at(1500)) && off(2130).0 > 5.0 && off(3000) == (40.0, 20.0));
+        // Something else said in the middle of that begins where it is seen, not where it was said.
+        host.heard(n, Heard::Play(vec![to(0, 100.0, 150.0), to(40, 100.0, 300.0), to(80, 100.0, 450.0)], at(1000)));
+        let first = foot(&host, 1000);
+        assert!((first.0 - 130.0).abs() < 0.1 && (first.1 - 165.0).abs() < 0.1 && foot(&host, 1100) == (100.0, 450.0), "{first:?}");
+        // The card stays there: it is where it was seen, by what it said itself now, and is told.
+        host.heard(n, Heard::Play(film(), t0));
+        host.arrive(at(10));
+        assert!(foot(&host, 10) == (140.0, 70.0) && !host.rides(at(10)));
+        // Shaken off, it is where it was until it says where it comes down, and not only how it looks as it is held.
+        host.carry(vec![Moved { place: Rect::new(0.0, 60.0, 200.0, 20.0), by: (5.0, 0.0), beside: false }]);
+        assert_eq!(host.shake(at(20)), [n]);
+        host.carry(Vec::new());
+        host.throw(n);
+        host.heard(n, Heard::Play(vec![to(0, 145.0, 70.0)], at(30)));
+        assert_eq!(foot(&host, 40), (145.0, 70.0));
+        host.heard(n, Heard::Play(vec![to(0, 145.0, 450.0)], at(50)));
+        assert_eq!(foot(&host, 60), (145.0, 450.0));
+        let wanted = "\n{\"type\":\"moving\"}\n{\"type\":\"carried\",\"x\":40.0,\"y\":20.0}\n{\"type\":\"grabbed\",\"x\":145,\"y\":70}\n{\"type\":\"dropped\",\"x\":145,\"y\":70,\"thrown\":true}\n";
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let heard = std::fs::read_to_string(dir.join("fish/heard")).unwrap_or_default();
+            if heard.ends_with(wanted) {
+                assert_eq!(heard.matches("moving").count(), 1);
+                break;
+            }
+            assert!(Instant::now() < end, "{heard}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Two plugins that write down what they are told: each hears where the other
     /// goes, and whether it was there first.
     #[cfg(unix)]
@@ -1251,7 +1470,7 @@ mod tests {
         // It passes by somewhere else before, and is not there for long.
         let goes = |host: &mut Host, n, x: f32, flip| {
             let show = |x| vec![Show { picture: "a".into(), x, y: 40.0, flip, tall: 1.0, behind: Vec::new() }];
-            host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: show(1.0) }, Step { at: 900, lazy: false, show: show(x) }], Instant::now()));
+            host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, holds: false, show: show(1.0) }, Step { at: 900, lazy: false, holds: false, show: show(x) }], Instant::now()));
         };
         goes(&mut host, crab, 50.0, false);
         goes(&mut host, fish, 52.0, true);
@@ -1259,7 +1478,7 @@ mod tests {
         // Staying where it is, it says nothing new.
         goes(&mut host, crab, 80.0, false);
         // Where it stays first, others are told of until it has left.
-        let there = |at, x| Step { at, lazy: false, show: vec![Show { picture: "a".into(), x, y: 40.0, flip: false, tall: 1.0, behind: Vec::new() }] };
+        let there = |at, x| Step { at, lazy: false, holds: false, show: vec![Show { picture: "a".into(), x, y: 40.0, flip: false, tall: 1.0, behind: Vec::new() }] };
         let now = Instant::now();
         host.heard(crab, Heard::Play(vec![there(0, 80.0), there(500, 85.0), there(3000, 200.0)], now));
         host.shown(now + Duration::from_millis(2900));

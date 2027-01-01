@@ -14,6 +14,7 @@ use crate::i18n::Lang;
 use crate::platform;
 use crate::plugins::{self, Card, Heard, Host, Side, Stage};
 use crate::render::{self, Laid, Rect};
+use self::ways::Ways;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -35,8 +36,6 @@ const FRAME: Duration = Duration::from_micros(16_667);
 const LEAST: Duration = Duration::from_millis(12);
 /// How many pictures of a figure are kept, as it shows the same ones again and again.
 const KEPT: usize = 16;
-/// A window that moved is nothing to stand on until it has stayed where it is for so long.
-const STILL: Duration = Duration::from_millis(600);
 /// The pointer resting for so long within so many points is where the user is at work, and this much round it.
 const RESTS: Duration = Duration::from_millis(1500);
 const ABOUT: f32 = 12.0;
@@ -157,8 +156,10 @@ enum Told {
     Unread(usize),
     Mouse(u64, Mouse, (f32, f32)),
     Heard(u64, Heard),
-    /// What was looked for: the windows, or None while nobody sees them.
-    Seen(Option<Vec<Window>>),
+    /// What was looked for: the windows, and where the pointer was then, or None while nobody sees them.
+    Seen(Option<(Vec<Window>, (f32, f32))>),
+    /// The mouse's button went down somewhere else than on a figure, at this point of the screen, or up again.
+    Button(Option<(f32, f32)>),
     /// The screen is about to show its next picture.
     Frame,
     Stop,
@@ -191,7 +192,7 @@ impl Roam {
         let named = |name: &str| std::thread::Builder::new().name(name.into());
         let _ = named("roam-look").spawn(move || {
             for () in asked {
-                let all = (!System.away()).then(|| System.windows());
+                let all = (!System.away()).then(|| (System.windows(), System.pointer()));
                 if seen.send(Told::Seen(all)).is_err() {
                     return;
                 }
@@ -255,6 +256,11 @@ impl Roam {
         let _ = self.tx.send(Told::Mouse(id, what, point));
     }
 
+    /// The mouse's button went down somewhere else than on a figure, at this point of the screen, or up again.
+    pub fn button(&self, down: Option<(f32, f32)>) {
+        let _ = self.tx.send(Told::Button(down));
+    }
+
     /// Lets the plugins go.
     pub fn stop(&self) {
         let _ = self.tx.send(Told::Stop);
@@ -298,7 +304,7 @@ impl Eyes for System {
 struct Scene<'a> {
     area: Area,
     windows: &'a [Window],
-    /// The windows on their way.
+    /// The windows nothing is to stand on.
     moving: &'a HashSet<u32>,
     /// The windows of apps in which a session replied last, by the widgets that show such.
     told: &'a [(u32, &'static str)],
@@ -460,9 +466,9 @@ struct Worker {
     /// Pixels per point of the screen, in bits, for those who make the pictures fit it.
     scale: Arc<AtomicU32>,
     away: bool,
+    /// The windows as the stage has them, and those on their way.
     windows: Vec<Window>,
-    /// When each of the windows on their way was last seen to move.
-    moved: HashMap<u32, Instant>,
+    ways: Ways,
     told: Vec<(u32, &'static str)>,
     unread: usize,
     pointer: (f32, f32),
@@ -500,7 +506,7 @@ impl Worker {
             scale: Arc::default(),
             away: false,
             windows: Vec::new(),
-            moved: HashMap::new(),
+            ways: Ways::default(),
             told: Vec::new(),
             unread: 0,
             pointer: (0.0, 0.0),
@@ -547,7 +553,7 @@ impl Worker {
 
     /// Whether something moves that is seen.
     fn moves(&self, now: Instant) -> bool {
-        self.host.stage().is_some() && self.host.flows(now)
+        self.host.stage().is_some() && (self.host.flows(now) || self.ways.any() && self.host.rides(now))
     }
 
     /// Whether the screen says when to draw. It is not waited for for long.
@@ -568,7 +574,7 @@ impl Worker {
             at = at.min(self.next_look).min(self.next_area);
         }
         if self.host.any() && self.host.stage().is_some() {
-            if self.host.flows(now) {
+            if self.moves(now) {
                 at = at.min(self.drawn + if self.in_step(now) { 3 * FRAME } else { FRAME });
             } else if let Some(due) = self.host.due() {
                 at = at.min(due);
@@ -635,7 +641,13 @@ impl Worker {
             Told::Heard(run, what) => {
                 self.host.heard(run, what);
             }
-            Told::Seen(windows) => self.sees(windows, now),
+            Told::Seen(seen) => self.sees(seen, now),
+            Told::Button(down) => {
+                self.pointer = down.unwrap_or_else(|| self.eyes.pointer());
+                let top = self.area.map_or(0.0, |a| a.free.y);
+                self.ways.press(down, self.pointer, top, now);
+                self.next_look = self.next_look.min(now);
+            }
             Told::Frame | Told::Stop => {}
         }
     }
@@ -684,7 +696,8 @@ impl Worker {
             self.host.look(&self.on, self.lang);
         }
         if self.host.any() && now >= self.next_look {
-            self.next_look = now + if self.away { LOOK_AWAY } else { LOOK };
+            // Often while one is dragged, which hardly any other way tells.
+            self.next_look = now + if self.away { LOOK_AWAY } else { self.ways.watched().unwrap_or(LOOK) };
             if !std::mem::replace(&mut self.looking, true) {
                 (self.ask)();
             }
@@ -697,25 +710,45 @@ impl Worker {
         }
     }
 
-    /// Where the windows are now; None while nobody sees them.
-    fn sees(&mut self, windows: Option<Vec<Window>>, now: Instant) {
-        (self.looking, self.looked, self.away) = (false, true, windows.is_none());
-        if let Some(windows) = windows {
-            for w in &windows {
-                if self.windows.iter().any(|o| o.id == w.id && o.rect != w.rect) {
-                    self.moved.insert(w.id, now);
-                }
-            }
-            self.moved.retain(|id, t| now < *t + STILL && windows.iter().any(|w| w.id == *id));
+    /// Where the windows are now, and the pointer as that was looked at; None while nobody sees them.
+    fn sees(&mut self, seen: Option<(Vec<Window>, (f32, f32))>, now: Instant) {
+        (self.looking, self.looked, self.away) = (false, true, seen.is_none());
+        if let Some((windows, pointer)) = seen {
             self.told.retain(|(id, _)| windows.iter().any(|w| w.id == *id));
-            self.windows = windows;
+            self.windows = self.ways.see(&self.windows, windows, pointer, now);
+            if self.ways.stay(now) {
+                // What went along is where the windows are now, and the stage too.
+                if let Some(area) = self.area {
+                    self.host.carry(self.ways.moved(&self.windows, pointer, area.free, true));
+                }
+                self.host.arrive(now);
+                self.ways.end(&mut self.windows);
+            } else if self.ways.none() {
+                // What was on one that is gone is where it was last seen.
+                self.host.arrive(now);
+            }
         }
         self.tell_stage();
+    }
+
+    /// Has what is on windows go along with them, or throws it off.
+    fn carry(&mut self, now: Instant) {
+        let Some(area) = self.area.filter(|_| self.ways.any()) else { return };
+        self.host.carry(self.ways.moved(&self.windows, self.pointer, area.free, false));
+        self.host.board(now);
+        if self.ways.fling() {
+            let all = self.host.shake(now);
+            self.host.carry(self.ways.moved(&self.windows, self.pointer, area.free, false));
+            self.tell_stage();
+            all.into_iter().for_each(|number| self.host.throw(number));
+        }
     }
 
     /// Looks where the pointer is.
     fn point(&mut self, now: Instant) {
         self.pointer = self.eyes.pointer();
+        self.ways.point(self.pointer, now);
+        self.carry(now);
         let off = |(x, y): (f32, f32)| (self.pointer.0 - x).hypot(self.pointer.1 - y);
         if off(self.rests.0) > ABOUT {
             self.rests = (self.pointer, now);
@@ -730,7 +763,7 @@ impl Worker {
 
     /// Tells the plugins where things are, if that is not known to them yet.
     fn tell_stage(&mut self) {
-        let moving = self.moved.keys().copied().collect();
+        let moving = self.ways.flung().collect();
         let scene = |area| Scene { area, windows: &self.windows, moving: &moving, told: &self.told, busy: self.busy }.stage();
         let stage = self.area.filter(|_| self.looked && !self.away).and_then(scene);
         self.host.set_stage(stage);
@@ -804,6 +837,8 @@ impl Worker {
         }
     }
 }
+
+mod ways;
 
 #[cfg(test)]
 mod tests;

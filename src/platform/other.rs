@@ -54,6 +54,8 @@ impl Figures {
         Self
     }
 
+    pub fn hear_button(&mut self, _on_button: impl Fn(Option<(f32, f32)>) + 'static) {}
+
     pub fn area(&mut self) -> Option<crate::roam::Area> {
         None
     }

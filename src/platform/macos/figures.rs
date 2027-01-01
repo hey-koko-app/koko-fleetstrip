@@ -10,11 +10,12 @@ use super::floating::{at_once, image};
 use crate::render::Rect;
 use crate::roam::{Area, Changes, Mouse, Window};
 use core_foundation_sys::base::CFTypeRef;
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSColorSpace, NSEvent, NSFloatingWindowLevel, NSPanel, NSResponder, NSScreen, NSView, NSWindowAnimationBehavior,
+    NSBackingStoreType, NSColor, NSColorSpace, NSEvent, NSEventMask, NSEventType, NSFloatingWindowLevel, NSPanel, NSResponder, NSScreen, NSView, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CFType};
@@ -24,6 +25,7 @@ use objc2_quartz_core::{CALayer, kCAGravityResize};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -277,6 +279,9 @@ pub struct Figures {
     all: HashMap<u64, One>,
     /// The pictures had, each with where it is from where its figure stands.
     images: HashMap<u32, (CFRetained<CGImage>, Rect)>,
+    /// Hears of the mouse's button in other apps; the system tells of that while there are figures.
+    on_button: Option<Rc<dyn Fn(Option<(f32, f32)>)>>,
+    monitor: Option<Retained<AnyObject>>,
 }
 
 impl Figures {
@@ -285,7 +290,31 @@ impl Figures {
         let mtm = MainThreadMarker::new().expect("figures live on the main thread");
         // SAFETY: reading an immutable CoreGraphics constant.
         let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
-        Self { mtm, on_mouse: Rc::new(on_mouse), space, sheet: None, catcher: None, all: HashMap::new(), images: HashMap::new() }
+        Self { mtm, on_mouse: Rc::new(on_mouse), space, sheet: None, catcher: None, all: HashMap::new(), images: HashMap::new(), on_button: None, monitor: None }
+    }
+
+    /// `on_button` hears where on the screen the mouse's button goes down in other apps, and None as it goes up again.
+    pub fn hear_button(&mut self, on_button: impl Fn(Option<(f32, f32)>) + 'static) {
+        self.on_button = Some(Rc::new(on_button));
+    }
+
+    /// Hears of the button, or no longer. Of the mouse, apps are told that without the user's leave.
+    fn listen(&mut self, on: bool) {
+        if !on {
+            if let Some(m) = self.monitor.take() {
+                // SAFETY: what the call below gave.
+                unsafe { NSEvent::removeMonitor(&m) };
+            }
+            return;
+        }
+        let (Some(hear), mtm) = (self.on_button.clone(), self.mtm) else { return };
+        let heard = RcBlock::new(move |event: NonNull<NSEvent>| {
+            // SAFETY: an event of the system, there for as long as this runs.
+            let down = unsafe { event.as_ref() }.r#type() == NSEventType::LeftMouseDown;
+            let p = NSEvent::mouseLocation();
+            hear(down.then(|| (p.x as f32, (main_height(mtm) - p.y) as f32)));
+        });
+        self.monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp, &heard);
     }
 
     /// The main screen, which has the menu bar.
@@ -380,6 +409,7 @@ impl Figures {
         let any = !self.all.is_empty();
         if any != sheet.window.isVisible() {
             if any { sheet.window.orderFrontRegardless() } else { sheet.window.orderOut(None) }
+            self.listen(any);
         }
         match on {
             Some((id, frame)) => {

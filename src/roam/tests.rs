@@ -154,7 +154,7 @@ mod running {
         let dir = std::env::temp_dir().join(format!("fleetstrip-roam-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("fish")).unwrap();
-        std::fs::write(dir.join("fish/plugin.json"), r#"{"id":"fish","name":"Fish","api":1,"program":"fish","screen":true,"hears":["replies","clicks","drags"]}"#).unwrap();
+        std::fs::write(dir.join("fish/plugin.json"), r#"{"id":"fish","name":"Fish","api":1,"program":"fish","screen":true,"hears":["replies","clicks","drags","rides"]}"#).unwrap();
         std::fs::write(dir.join("fish/fish"), "#!/bin/sh\ncat > heard\n").unwrap();
         std::fs::set_permissions(dir.join("fish/fish"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -181,7 +181,7 @@ mod running {
         let turn = move |w: &mut Worker, now: Instant| {
             w.turn(now, true);
             if asked.swap(false, Ordering::Relaxed) {
-                w.sees((!eyes.away()).then(|| eyes.windows()), now);
+                w.sees((!eyes.away()).then(|| (eyes.windows(), eyes.pointer())), now);
                 w.turn(now, true);
             }
         };
@@ -249,16 +249,43 @@ mod running {
         // Resting there is no work.
         turn(&mut w, at(5000));
         assert!(w.busy.is_none());
-        // A session of the app whose window this is replied. Then the window goes elsewhere.
+        // A session of the app whose window this is replied.
         w.hear(Told::Replied(vec![77], Vec::new()), at(5010));
-        seen.0.lock().unwrap().0 = vec![window(1, 440.0, 230.0, 600.0, 400.0)];
-        seen.0.lock().unwrap().1 = (900.0, 800.0);
+        // It stands on that window, which is dragged 100 points to the right and is seen on its way.
+        w.hear(Told::Heard(run, Heard::Play(vec![step(0, 500.0, 201.0)], at(5020))), at(5020));
+        seen.0.lock().unwrap().1 = (600.0, 240.0);
+        w.hear(Told::Button(Some((600.0, 240.0))), at(5300));
         turn(&mut w, at(5300));
-        turn(&mut w, at(5600));
-        turn(&mut w, at(6000));
+        taken();
+        seen.0.lock().unwrap().0 = vec![window(1, 400.0, 230.0, 600.0, 400.0)];
+        seen.0.lock().unwrap().1 = (670.0, 240.0);
+        turn(&mut w, at(5340));
+        // It is where the pointer has the window by now, not where that was seen.
+        let places = |c: Changes| c.figures.iter().map(|f| f.at).collect::<Vec<_>>();
+        assert!(places(taken()).last() == Some(&(610.0, 231.0)) && w.moves(at(5340)));
+        seen.0.lock().unwrap().0 = vec![window(1, 440.0, 230.0, 600.0, 400.0)];
+        seen.0.lock().unwrap().1 = (700.0, 240.0);
+        turn(&mut w, at(5360));
+        assert_eq!(places(taken()).last(), Some(&(640.0, 231.0)));
+        // Let go, it stays there, and the plugin hears how far it came.
+        w.hear(Told::Button(None), at(5400));
+        seen.0.lock().unwrap().1 = (900.0, 800.0);
+        for ms in [5400, 5500, 5600] {
+            turn(&mut w, at(ms));
+        }
+        assert!(places(taken()).is_empty() && !w.moves(at(5600)) && w.windows[0].rect.x == 440.0);
         // The pointer rests somewhere for a while.
-        turn(&mut w, at(7000));
+        turn(&mut w, at(6000));
+        turn(&mut w, at(7600));
         assert_eq!(w.busy, Some(Rect::new(770.0, 715.0, 260.0, 170.0)));
+        // A window that is gone while it is dragged, such as one of a tab, leaves it where it was by then.
+        w.hear(Told::Button(Some((600.0, 240.0))), at(7700));
+        seen.0.lock().unwrap().0 = vec![window(1, 460.0, 230.0, 600.0, 400.0)];
+        seen.0.lock().unwrap().1 = (620.0, 240.0);
+        [7700, 7740].into_iter().for_each(|ms| turn(&mut w, at(ms)));
+        seen.0.lock().unwrap().0 = Vec::new();
+        [7780, 7820].into_iter().for_each(|ms| turn(&mut w, at(ms)));
+        assert!(w.host.foot(run, at(7820)) == Some((620.0, 201.0)) && !w.moves(at(7820)));
         // Nobody is there.
         taken();
         seen.0.lock().unwrap().2 = true;
@@ -268,7 +295,8 @@ mod running {
         let wanted = [
             "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0},{"widget":"window","x":300.0,"y":596.0,"width":600.0,"height":4.0}],"texts":[],"marks":[[300,200,600,310],[300,539,600,32]],"perches":[]}"#,
             r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#"{"type":"grabbed","x":214,"y":300}"#, r#"{"type":"dropped","x":314,"y":400}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
-            r#""cards":[]"#, r#""widget":"claude","x":400.0"#, r#""texts":[[730,685,260,170]]"#, r#"{"type":"away"}"#,
+            r#"{"type":"moving"}"#, r#"{"type":"carried","x":100.0,"y":0.0}"#, r#""widget":"claude","x":400.0"#, r#""texts":[[730,685,260,170]]"#,
+            r#"{"type":"moving"}"#, r#"{"type":"carried","x":20.0,"y":0.0}"#, r#""cards":[]"#, r#"{"type":"away"}"#,
         ];
         let end = Instant::now() + Duration::from_secs(20);
         loop {

@@ -45,7 +45,7 @@ plugins/my-plugin/
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
 | `screen` | `true` if it may be on the computer's own screen too; see below. May be left out. |
-| `hears` | What it wants to hear of: `["replies", "clicks", "others", "drags"]`, some of them or none; may be left out. |
+| `hears` | What it wants to hear of: `["replies", "clicks", "others", "drags", "rides"]`, some of them or none; may be left out. |
 
 FleetStrip starts the program in its folder and lets it go by closing its standard
 input: it should end then, and is ended after two seconds. One that ends by itself is
@@ -98,7 +98,8 @@ top left corner; the strip is 1920 × 400 of them.
   the `cards` last told, from 0 (`"behind":[1]`): so one that is half over the first card and half
   behind the second passes between them. Behind a card it is not seen, or dimly where cards are glass
   on a season, and not at all while another desktop comes in. A step that is `"lazy":true` is not
-  worth a picture sent to the panel for its sake, and shows with the next one there is.
+  worth a picture sent to the panel for its sake, and shows with the next one there is. In one that is
+  `"holds":true` it holds on to the side of a card or hangs from it, rather than stand on something.
 - `{"type":"open-reply"}`: to bring the session forward that replied last of those `unread`, as a
   click on it in the Claude Code or Codex widget does. Heeded once for each click on one of its
   pictures, within two seconds: a plugin cannot do it by itself, and does not learn which session it is.
@@ -121,7 +122,13 @@ already, and is told and says the same, with the screen as its stage:
   `claude` or `codex` for an edge of the app's window in which a session replied last, told before `replied`
   is. Of a window of which not all is seen, `sides` has as much as is seen of its upright edges:
   `{"widget":"window","x":300,"y":200,"height":180,"right":true}`, `right` if the window is to the right of it.
-  Widgets on the desktop are windows too. A window that moves is none until it has stayed where it is for a moment.
+  Widgets on the desktop are windows too.
+- A window that is moved stays where it was on the stage until it has stayed for a moment. What is on
+  it, holds on to it, or is on its way there goes along meanwhile, if it hears of `rides`. One that is on it is
+  told `{"type":"moving"}`, and had better stay there until told `{"type":"carried","x":120.0,"y":-8.0}`:
+  all it said, also what it shows now, is so far from where it said it, and the next `stage` has the window
+  there. A window dragged very fast throws it off: it is told `grabbed`, and then
+  `{"type":"dropped","x":500,"y":90,"thrown":true}`.
 - What windows show is not known. `marks` is the window in front, if there is room elsewhere, and less of
   it along its lower edge; `texts` is about where the pointer rests: both are better kept clear.
 - Clicks are told if they are on one of its pictures, and none beside them.

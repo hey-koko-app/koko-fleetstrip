@@ -625,6 +625,12 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
             r.mouse(id, what, point);
         }
     });
+    let pressed = roam.clone();
+    figures.hear_button(move |down| {
+        if let Some(r) = &pressed {
+            r.button(down);
+        }
+    });
     let mut engine = Some(Engine::start(
         roam.clone(),
         move |s| {

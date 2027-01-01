@@ -43,13 +43,19 @@ const EDGE: f32 = 30.0;
 /// How far the stage goes on below the free part of the screen: on the strip, too, the floor is
 /// so far above the lower edge.
 const BELOW: f32 = 14.0;
-/// The upper edge of a window of which not all is seen is a card so high; it has to be seen for this long.
+/// The edge of a window to stand on is a card so high; it has to be seen for this long.
 const LEDGE: f32 = 4.0;
 const SHORT: f32 = 120.0;
 /// The window in front is kept clear if so much of the floor is beside it, in points.
 const ROOM: f32 = 500.0;
-/// As high as anything that stands on the floor.
+/// About as high as anything that stands there, and how much of that height counts as in the way along
+/// the lower edge of the window in front.
 const TALL: f32 = 90.0;
+const THIN: f32 = 32.0;
+/// With so much room above a window, one can stand on it and call.
+const ROOM_ABOVE: f32 = 120.0;
+/// The lower edge of a window is the floor if it is no higher than this above that.
+const LOW: f32 = 30.0;
 /// The most cards there are.
 const CARDS: usize = 60;
 
@@ -236,8 +242,8 @@ impl Scene<'_> {
         Rect::new(r.x - self.area.free.x, r.y - self.area.free.y, r.w, r.h)
     }
 
-    /// The stage: a window of which all is seen is a card as it is, and of any other
-    /// each stretch of its upper edge that is seen is a low one. None while an app has the whole screen.
+    /// The stage: a window of which all is seen is a card as it is, and each stretch of a window's upper and
+    /// lower edge that is seen is a low one, to stand on. None while an app has the whole screen.
     fn stage(&self) -> Option<Stage> {
         let Area { free, screen, .. } = self.area;
         let whole = |r: &Rect| r.x <= 0.0 && r.y <= 0.0 && r.max_x() >= screen.0 && r.max_y() >= screen.1;
@@ -246,36 +252,52 @@ impl Scene<'_> {
         }
         let all: Vec<Rect> = self.windows.iter().map(|w| self.local(w.rect)).collect();
         let mut cards = Vec::new();
-        for (i, (w, r)) in self.windows.iter().zip(&all).enumerate() {
-            if self.moving.contains(&w.id) || r.y <= 0.0 || r.y >= free.h {
-                continue;
-            }
-            let name = self.told.iter().find(|(id, _)| *id == w.id).map(|(_, widget)| *widget);
+        for (i, (w, r)) in self.windows.iter().zip(&all).enumerate().filter(|(_, (w, _))| !self.moving.contains(&w.id)) {
             let before = &all[..i];
-            let inside = r.x >= 0.0 && r.max_x() <= free.w;
-            if name.is_none() && inside && !before.iter().any(|o| overlap(o, r)) {
+            // What is seen of the window in the line at `y`, where it is long enough.
+            let seen = |y: f32| {
+                let over = before.iter().filter(|o| o.y <= y && o.max_y() > y).map(|o| (o.x, o.max_x()));
+                let open = left_open((r.x.max(0.0), r.max_x().min(free.w)), over);
+                open.into_iter().filter(|(from, to)| to - from >= SHORT).collect::<Vec<_>>()
+            };
+            let upper = if r.y > 0.0 && r.y < free.h { seen(r.y) } else { Vec::new() };
+            // One near the floor is none of its own.
+            let lower = if r.max_y() < free.h - LOW { seen(r.max_y() - 1.0) } else { Vec::new() };
+            let name = self.told.iter().find(|(id, _)| *id == w.id).map(|(_, widget)| *widget);
+            // Where a reply is called about: on top, if there is room.
+            let on_top = r.y > ROOM_ABOVE && !upper.is_empty();
+            let (above, below) = if on_top { (name, None) } else { (None, name) };
+            let all_seen = r.y > 0.0 && r.y < free.h && r.x >= 0.0 && r.max_x() <= free.w && !before.iter().any(|o| overlap(o, r));
+            if all_seen && name.is_none() {
                 cards.push(card("window", r.x, r.y, r.w, r.h.min(free.h - r.y)));
-                continue;
+            } else {
+                cards.extend(upper.into_iter().map(|(from, to)| card(above.unwrap_or("window"), from, r.y, to - from, LEDGE)));
             }
-            let over = before.iter().filter(|o| o.y <= r.y && o.max_y() > r.y).map(|o| (o.x, o.max_x()));
-            let open = left_open((r.x.max(0.0), r.max_x().min(free.w)), over);
-            cards.extend(open.into_iter().filter(|(from, to)| to - from >= SHORT).map(|(from, to)| card(name.unwrap_or("window"), from, r.y, to - from, LEDGE)));
+            cards.extend(lower.into_iter().map(|(from, to)| card(below.unwrap_or("window"), from, r.max_y() - LEDGE, to - from, LEDGE)));
         }
         cards.truncate(CARDS);
-        // What is worked on is rather not stood before, if there is a floor elsewhere.
-        let front = all.first().filter(|r| {
-            let low = r.max_y() > free.h - TALL;
-            !low || free.w - (r.max_x().min(free.w) - r.x.max(0.0)).max(0.0) >= ROOM
-        });
         let place = |r: &Rect| [r.x, r.y, r.w, r.h].map(|v| v.round() as i32);
         Some(Stage {
             width: free.w as u32,
             height: (free.h + BELOW) as u32,
             cards,
             texts: self.busy.iter().map(|r| place(&self.local(*r))).collect(),
-            marks: front.into_iter().map(place).collect(),
+            marks: all.first().map(|r| self.kept_clear(r)).unwrap_or_default().iter().map(place).collect(),
             ..Default::default()
         })
+    }
+
+    /// What is rather not stood before of the window in front, which is worked on: all of it if it
+    /// reaches the floor and there is floor enough beside it, and nothing if there is not. Else
+    /// most of it, but less along its lower edge, where one may stand for a while.
+    fn kept_clear(&self, r: &Rect) -> Vec<Rect> {
+        let free = self.area.free;
+        if r.max_y() > free.h - TALL {
+            let beside = free.w - (r.max_x().min(free.w) - r.x.max(0.0)).max(0.0);
+            return if beside >= ROOM { vec![*r] } else { Vec::new() };
+        }
+        let thin = Rect::new(r.x, r.max_y() - TALL / 2.0 - THIN / 2.0, r.w, THIN);
+        if r.h > TALL { vec![Rect::new(r.x, r.y, r.w, r.h - TALL), thin] } else { vec![thin] }
     }
 }
 

@@ -116,12 +116,12 @@ already, and is told and says the same, with the screen as its stage:
 - The stage is what the menu bar and the Dock leave free of the main screen, in points, and 14
   units more below that: so what stands 14 units above the lower edge, as on the strip between
   cards, stands at the bottom of the screen.
-- The `cards` are the windows of all apps: one of which all is seen as it is, and of any other each
-  stretch of its upper edge that is seen, as a card 4 units high. Their `widget` is `window`, but
-  `claude` or `codex` for that of the app in which a session replied last, told before `replied` is. A
-  window that moves is none until it has stayed where it is for a moment.
-- What windows show is not known. `marks` is the window in front, if there is room beside it, and
-  `texts` is about where the pointer rests: both are better kept clear.
+- The `cards` are the windows of all apps: one of which all is seen as it is, and each stretch of a
+  window's upper and lower edge that is seen, as a card 4 units high. Their `widget` is `window`, but
+  `claude` or `codex` for an edge of the app's window in which a session replied last, told before `replied`
+  is. A window that moves is none until it has stayed where it is for a moment.
+- What windows show is not known. `marks` is the window in front, if there is room elsewhere, and less of
+  it along its lower edge; `texts` is about where the pointer rests: both are better kept clear.
 - Clicks are told if they are on one of its pictures, and none beside them.
 - One that hears of `drags` can be picked up with the mouse. It is told `{"type":"grabbed","x":300,"y":350}`
   then, with the foot of the first of its pictures there, and that goes with the mouse, whatever the

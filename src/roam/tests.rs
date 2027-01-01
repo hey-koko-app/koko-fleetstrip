@@ -22,19 +22,27 @@ fn windows_are_cards_as_far_as_they_are_seen() {
     let s = stage(&all, &[], &[], None).unwrap();
     assert_eq!((s.width, s.height), (1500, 914));
     // Places are from the corner of the free part of the screen.
-    assert_eq!(cards(&s), [("window", [300.0, 200.0, 600.0, 400.0]), ("window", [900.0, 300.0, 300.0, 4.0]), ("window", [100.0, 500.0, 200.0, 4.0])]);
+    let (second, third) = ([("window", [900.0, 300.0, 300.0, 4.0]), ("window", [700.0, 696.0, 500.0, 4.0])], ("window", [100.0, 500.0, 200.0, 4.0]));
+    // The lower edge of each, too, but for the last one's, which is on the floor.
+    assert_eq!(cards(&s), [("window", [300.0, 200.0, 600.0, 400.0]), ("window", [300.0, 596.0, 600.0, 4.0]), second[0], second[1], third]);
     // While it moves, a window is nothing to stand on, and still hides what is behind it.
     let s = stage(&all, &[1], &[], None).unwrap();
-    assert_eq!(cards(&s), [("window", [900.0, 300.0, 300.0, 4.0]), ("window", [100.0, 500.0, 200.0, 4.0])]);
+    assert_eq!(cards(&s), [second[0], second[1], third]);
     // That of the app in which a session replied is called after the widget, and always low: nothing stands in it.
     let s = stage(&all, &[], &[(1, "claude")], None).unwrap();
-    assert_eq!(cards(&s)[0], ("claude", [300.0, 200.0, 600.0, 4.0]));
+    assert_eq!(cards(&s)[..2], [("claude", [300.0, 200.0, 600.0, 4.0]), ("window", [300.0, 596.0, 600.0, 4.0])]);
+    // With no room above it, it is called about from its lower edge; also where the upper one is not seen.
+    for all in [vec![window(1, 340.0, 90.0, 600.0, 400.0)], vec![window(2, 240.0, 130.0, 900.0, 200.0), window(1, 340.0, 230.0, 600.0, 260.0)]] {
+        let s = stage(&all, &[], &[(1, "claude")], None).unwrap();
+        let named: Vec<_> = cards(&s).into_iter().filter(|c| c.0 == "claude").collect();
+        assert_eq!(named, [("claude", [300.0, 456.0, 600.0, 4.0])]);
+    }
 }
 
 #[test]
 fn of_a_window_half_off_the_screen_its_edge_on_it_counts() {
     let s = stage(&[window(1, -300.0, 430.0, 600.0, 900.0), window(2, 1400.0, 430.0, 600.0, 200.0)], &[], &[], None).unwrap();
-    assert_eq!(cards(&s), [("window", [0.0, 400.0, 260.0, 4.0]), ("window", [1360.0, 400.0, 140.0, 4.0])]);
+    assert_eq!(cards(&s), [("window", [0.0, 400.0, 260.0, 4.0]), ("window", [1360.0, 400.0, 140.0, 4.0]), ("window", [1360.0, 596.0, 140.0, 4.0])]);
     // One as large as what is free has no edge with room above it, and one that has the whole screen is alone there.
     assert!(stage(&[window(1, 40.0, 30.0, 1500.0, 900.0)], &[], &[], None).unwrap().cards.is_empty());
     assert!(stage(&[window(2, 300.0, 300.0, 300.0, 300.0), window(1, 0.0, 0.0, 1540.0, 1000.0)], &[], &[], None).is_none());
@@ -45,6 +53,10 @@ fn what_is_worked_on_is_kept_clear() {
     let busy = Some(Rect::new(140.0, 130.0, 260.0, 170.0));
     let s = stage(&[window(1, 340.0, 230.0, 600.0, 700.0), window(2, 140.0, 530.0, 1300.0, 400.0)], &[], &[], busy).unwrap();
     assert_eq!((s.texts, s.marks), (vec![[100, 100, 260, 170]], vec![[300, 200, 600, 700]]));
+    // Along its lower edge, if that is not on the floor, hardly any of it counts.
+    let marks = |w: Window| stage(&[w], &[], &[], None).unwrap().marks;
+    assert_eq!(marks(window(1, 340.0, 230.0, 600.0, 400.0)), [[300, 200, 600, 310], [300, 539, 600, 32]]);
+    assert_eq!(marks(window(1, 340.0, 230.0, 600.0, 80.0)), [[300, 219, 600, 32]]);
     // Where there is hardly any floor beside it, the window in front is as good as any other.
     let s = stage(&[window(1, 140.0, 230.0, 1100.0, 700.0)], &[], &[], None).unwrap();
     assert!(s.texts.is_empty() && s.marks.is_empty());
@@ -193,7 +205,7 @@ mod running {
         w.turn(at(8000));
         assert!(matches!(taken()[..], [Event::Gone(1)]));
         let wanted = [
-            "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0}],"texts":[],"marks":[[300,200,600,400]],"perches":[]}"#,
+            "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0},{"widget":"window","x":300.0,"y":596.0,"width":600.0,"height":4.0}],"texts":[],"marks":[[300,200,600,310],[300,539,600,32]],"perches":[]}"#,
             r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#"{"type":"grabbed","x":214,"y":300}"#, r#"{"type":"dropped","x":314,"y":400}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
             r#""cards":[]"#, r#""widget":"claude","x":400.0"#, r#""texts":[[730,685,260,170]]"#, r#"{"type":"away"}"#,
         ];

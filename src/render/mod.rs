@@ -7,11 +7,12 @@ pub mod text;
 use crate::config::FontSettings;
 use crate::i18n::Lang;
 use crate::layout::Fit;
+use crate::spans::Spans;
 use crate::theme::{DARK, Rgba, Theme};
 use crate::metrics::History;
 use backdrop::{Backdrop, GLASS};
 pub use sprites::{Laid, Sprite, figure};
-use sprites::Under;
+use sprites::{Put, Under};
 pub use text::Weight;
 use text::Fonts;
 use tiny_skia::{
@@ -319,6 +320,10 @@ pub struct Canvas {
     backdrop: Option<Box<Backdrop>>,
     /// What the sprites laid on the picture cover, in the order they were laid.
     under: Vec<Under>,
+    /// The sprites there were as `take_changed` was last asked, and what else
+    /// changed since; None if that may be anything.
+    laid: Vec<Put>,
+    changed: Option<Spans>,
     /// Where the texts of the layout last drawn are.
     texts: Vec<Rect>,
 }
@@ -366,6 +371,8 @@ impl Canvas {
             moving: false,
             backdrop: None,
             under: Vec::new(),
+            laid: Vec::new(),
+            changed: None,
             texts: Vec::new(),
         })
     }
@@ -429,6 +436,7 @@ impl Canvas {
     pub fn begin(&mut self, layout: &str) {
         let layout = format!("{:?} {layout}", self.theme.mode);
         self.texts.clear();
+        self.changed = None;
         if let Some(base) = self.base.as_ref().filter(|_| self.base_key == layout) {
             self.pixmap.data_mut().copy_from_slice(base.data());
             self.reuse_base = true;
@@ -483,6 +491,7 @@ impl Canvas {
     /// kept, so that later steps need not draw it again. At 1, lets both go
     /// and leaves the new one. A season behind the cards stays where it is.
     pub fn slide_held(&mut self, k: f32, way: i32) {
+        self.changed = None;
         if self.backdrop.is_some() {
             self.slide_on_scene(k, way);
             return;
@@ -511,6 +520,7 @@ impl Canvas {
     pub fn end_layout(&mut self) {
         self.base_key.clear();
         self.reuse_base = false;
+        self.changed = None;
         if let Some(b) = &mut self.backdrop {
             b.front = None;
         }
@@ -542,6 +552,9 @@ impl Canvas {
         // What is on the cards is apart while there is a scene.
         let picture = front.map(|front| std::mem::replace(&mut self.pixmap, front));
         let part = self.part(r);
+        if let Some(changed) = &mut self.changed {
+            changed.add(part.across.0..part.across.1, part.down.0..part.down.1);
+        }
         if let Some(base) = &self.base {
             part.each(&mut self.pixmap, base, |to, from| to.copy_from_slice(from));
         }

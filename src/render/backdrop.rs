@@ -119,6 +119,7 @@ impl Canvas {
     fn move_scene_on(&mut self) {
         let Some(b) = &mut self.backdrop else { return };
         b.drawn = Some(b.at);
+        self.changed = None;
         let air = b.air.get_or_insert_with(|| b.ground.clone());
         air.data_mut().copy_from_slice(b.ground.data());
         scene::moving(b.season, b.mode, air, (self.width, self.height), self.scale, b.at, Some(&b.open));
@@ -140,6 +141,7 @@ impl Canvas {
 
     /// Something is drawn over the picture that the next one is not to have.
     pub fn spoil(&mut self) {
+        self.changed = None;
         if let Some(b) = &mut self.backdrop {
             b.drawn = None;
         }

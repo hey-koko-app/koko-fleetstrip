@@ -7,6 +7,7 @@
 
 use crate::output::{Chroma, QUALITIES};
 use crate::panel::MAX_JPEG;
+use crate::spans::Spans;
 use mozjpeg_sys::{
     J_COLOR_SPACE, J_INT_PARAM, JINT_COMPRESS_PROFILE_VALUE, JPEG_LIB_VERSION, jpeg_CreateCompress, jpeg_abort_compress, jpeg_c_set_int_param,
     jpeg_common_struct, jpeg_compress_struct, jpeg_destroy_compress, jpeg_error_mgr, jpeg_finish_compress, jpeg_mem_dest, jpeg_set_defaults, jpeg_set_quality,
@@ -43,13 +44,14 @@ impl Grid {
         self.across * self.down
     }
 
-    /// Notes which parts of `now` are not as in `before`.
-    fn compare(&self, before: &[u8], now: &[u8], changed: &mut [bool]) {
-        let (row, part) = (self.width * 4, self.squares * self.side * 4);
-        for (y, (a, b)) in before.chunks_exact(row).zip(now.chunks_exact(row)).enumerate() {
+    /// Notes which parts of `now` are not as in `before`, which only differ where `spans` says.
+    fn compare(&self, before: &[u8], now: &[u8], spans: &Spans, changed: &mut [bool]) {
+        let wide = self.squares * self.side;
+        for (y, span) in spans.rows() {
             let line = &mut changed[y / self.side * self.across..][..self.across];
-            for ((a, b), changed) in a.chunks(part).zip(b.chunks(part)).zip(line) {
-                *changed = *changed || a != b;
+            for part in span.start / wide..span.end.div_ceil(wide) {
+                let of = (y * self.width + part * wide) * 4..(y * self.width + (part * wide + wide).min(self.width)) * 4;
+                line[part] = line[part] || before[of.clone()] != now[of];
             }
         }
     }
@@ -200,6 +202,8 @@ fn cut(jpeg: &[u8]) -> Option<(&[u8], Vec<&[u8]>)> {
 struct Kept {
     grid: Option<Grid>,
     rgba: Vec<u8>,
+    /// What may have changed since.
+    spans: Spans,
     head: Vec<u8>,
     parts: Vec<Vec<u8>>,
     /// Which of the qualities it has, and which the next one is to begin with.
@@ -229,6 +233,17 @@ impl Default for Parts {
 }
 
 impl Parts {
+    /// Hears of every picture, encoded or not, what of it may not be as in the one before; None for all.
+    pub fn note(&mut self, changed: Option<&Spans>) {
+        for kept in &mut self.kept {
+            let Some(grid) = kept.grid else { continue };
+            match changed.filter(|c| c.height() == grid.height) {
+                Some(changed) => kept.spans.join(changed),
+                None => kept.spans = Spans::all(grid.width, grid.height),
+            }
+        }
+    }
+
     /// The picture as a JPEG of at most `most` bytes if that can be, as `output::jpeg_near` has it. None if it cannot be encoded.
     pub fn jpeg(&mut self, rgba: &[u8], width: u32, height: u32, chroma: Chroma, most: usize) -> Option<Vec<u8>> {
         let made = catch_unwind(AssertUnwindSafe(|| self.make(rgba, width as usize, height as usize, chroma, most)));
@@ -245,11 +260,11 @@ impl Parts {
         let grid = Grid::of(width, height, chroma);
         let kept = &mut self.kept[(chroma == Chroma::Half) as usize];
         if kept.grid != Some(grid) {
-            *kept = Kept { grid: Some(grid), rgba: rgba.to_vec(), parts: vec![Vec::new(); grid.len()], ..Default::default() };
+            *kept = Kept { grid: Some(grid), rgba: rgba.to_vec(), spans: Spans::none(height), parts: vec![Vec::new(); grid.len()], ..Default::default() };
             kept.quality = usize::MAX;
         }
         let mut changed = vec![false; grid.len()];
-        grid.compare(&kept.rgba, rgba, &mut changed);
+        grid.compare(&kept.rgba, rgba, &std::mem::replace(&mut kept.spans, Spans::none(height)), &mut changed);
         for quality in kept.next..QUALITIES.len() {
             if quality != kept.quality {
                 changed.fill(true);
@@ -334,6 +349,7 @@ mod tests {
                 let mut parts = Parts::default();
                 for t in [0, 1, 1, 2, 40] {
                     let p = picture(w, h, t);
+                    parts.note(None);
                     let one = parts.jpeg(&p, w as u32, h as u32, chroma, MAX_JPEG).unwrap();
                     let whole = output::jpeg(&p, w as u32, h as u32, chroma, MAX_JPEG).unwrap();
                     assert!(decoded(&one) == decoded(&whole), "{w} x {h}, {chroma:?}, {t}");
@@ -350,6 +366,7 @@ mod tests {
         let mut parts = Parts::default();
         let mut coded = |t, chroma| {
             let before = parts.coded;
+            parts.note(None);
             parts.jpeg(&picture(w, h, t), w as u32, h as u32, chroma, MAX_JPEG).unwrap();
             parts.coded - before
         };
@@ -358,6 +375,27 @@ mod tests {
         assert!((3..=24).contains(&coded(1, Chroma::Half)));
         // That with colour in full is kept by itself.
         assert_eq!((coded(1, Chroma::Full), coded(1, Chroma::Full), coded(1, Chroma::Half)), (750, 0, 0));
+    }
+
+    #[test]
+    fn what_changed_is_remembered_until_it_is_encoded() {
+        let (w, h) = (640, 96);
+        let mut parts = Parts::default();
+        let mut p = picture(w, h, 0);
+        let whole = |p: &[u8], chroma| decoded(&output::jpeg(p, w as u32, h as u32, chroma, MAX_JPEG).unwrap());
+        for chroma in [Chroma::Half, Chroma::Full] {
+            parts.jpeg(&p, w as u32, h as u32, chroma, MAX_JPEG).unwrap();
+        }
+        // One picture changes in a row at the top and is encoded with half the colour, the next one further down.
+        for (x, y) in [(100, 3), (500, 50)] {
+            p[(y * w + x) * 4..][..400].fill(255);
+            let mut changed = Spans::none(h);
+            changed.add(x..x + 100, y..y + 1);
+            parts.note(Some(&changed));
+            assert!(decoded(&parts.jpeg(&p, w as u32, h as u32, Chroma::Half, MAX_JPEG).unwrap()) == whole(&p, Chroma::Half));
+        }
+        // That in full colour has both to catch up with.
+        assert!(decoded(&parts.jpeg(&p, w as u32, h as u32, Chroma::Full, MAX_JPEG).unwrap()) == whole(&p, Chroma::Full));
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub mod settings_window;
 mod signals;
 pub mod sky;
 pub mod snapshot;
+mod spans;
 pub mod theme;
 pub mod timefmt;
 pub mod widgets;

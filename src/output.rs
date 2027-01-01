@@ -1,6 +1,7 @@
 //! Turns a drawn picture into what the panel takes: oriented, padded and JPEG-encoded.
 
 use crate::panel::MAX_JPEG;
+use crate::spans::Spans;
 use std::borrow::Cow;
 use tiny_skia::Pixmap;
 
@@ -53,16 +54,77 @@ pub fn orient(p: &Pixmap, standing: bool, rotate_180: bool, height: u32) -> (Cow
     (Cow::Owned(out), w as u32, out_h as u32)
 }
 
-/// The picture at `percent` of its brightness, into `out`. The panel has no control
+/// Darkens pixels to `percent` of their brightness. The panel has no control
 /// of its own backlight (its maker's app does the same), so every colour value
 /// is scaled: 50 looks about half as bright. Black stays as black as the panel
 /// shows it.
-pub fn dim(rgba: &[u8], percent: u32, out: &mut Vec<u8>) {
-    let percent = percent.min(100);
-    out.clear();
-    // Divided by 100, as no number here is large. In a form that many are done at once.
-    out.extend(rgba.iter().map(|c| ((*c as u32 * percent + 50) * 5243 >> 19) as u8));
-    out.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+pub fn dim(rgba: &mut [u8], percent: u32) {
+    if percent >= 100 {
+        return;
+    }
+    // Divided by 4 and by 25, as no number here is large. In a form that many are done at once.
+    let percent = percent as u16;
+    rgba.iter_mut().for_each(|c| *c = (((*c as u16 * percent + 50) >> 2) as u32 * 5243 >> 17) as u8);
+    rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+}
+
+/// How a picture is turned into what a panel takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// As `orient` has it.
+    pub standing: bool,
+    pub rotate_180: bool,
+    pub height: u32,
+    /// As `turn` has it.
+    pub degrees: u32,
+    /// Its brightness in percent.
+    pub brightness: u32,
+}
+
+/// The picture last turned into what the panel takes, for the next one to change only what is another.
+#[derive(Default)]
+pub struct Turned {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Which picture it is of, by where its pixels are in memory, and how large, and how it was turned.
+    of: Option<(usize, (u32, u32), Way)>,
+}
+
+impl Turned {
+    /// Takes the picture `p`, of which only what is `changed` may have since the last time, or all if None.
+    /// Returns what may have changed of it as the panel takes it; None for all.
+    pub fn take(&mut self, p: &Pixmap, way: Way, changed: Option<Spans>) -> Option<Spans> {
+        let (w, h) = (p.width(), p.height());
+        let of = Some((p.data().as_ptr() as usize, (w, h), way));
+        let same = std::mem::replace(&mut self.of, of) == of;
+        if way.standing || way.height > h || way.degrees == 90 || way.degrees == 270 {
+            let (rgba, w, h) = orient(p, way.standing, way.rotate_180, way.height);
+            let (rgba, w, h) = turn(rgba, w, h, way.degrees);
+            (self.rgba, self.width, self.height) = (rgba.into_owned(), w, h);
+            dim(&mut self.rgba, way.brightness);
+            return None;
+        }
+        // A row is one here too.
+        let changed = changed.filter(|c| same && c.height() == h as usize);
+        (self.width, self.height) = (w, h);
+        self.rgba.resize(p.data().len(), 0);
+        let (w, h) = (w as usize, h as usize);
+        let all = if changed.is_none() { Some(Spans::all(w, h)) } else { None };
+        for (y, span) in changed.as_ref().or(all.as_ref())?.rows() {
+            let from = &p.data()[(y * w + span.start) * 4..(y * w + span.end) * 4];
+            // Upside down, the last pixel is the first.
+            let at = if way.rotate_180 { (h - 1 - y) * w + w - span.end } else { y * w + span.start };
+            let to = &mut self.rgba[at * 4..][..from.len()];
+            if way.rotate_180 {
+                to.chunks_exact_mut(4).zip(from.rchunks_exact(4)).for_each(|(o, i)| o.copy_from_slice(i));
+            } else {
+                to.copy_from_slice(from);
+            }
+            dim(to, way.brightness);
+        }
+        changed.map(|c| if way.rotate_180 { c.upside_down(w) } else { c })
+    }
 }
 
 /// Turns a picture clockwise by a quarter (90) or three (270), for panels whose
@@ -248,14 +310,55 @@ mod tests {
 
     #[test]
     fn dimming_scales_colours() {
-        let mut out = vec![9; 3];
-        dim(&[200, 100, 1, 255, 255, 0, 50, 255], 50, &mut out);
-        assert_eq!(out, [100, 50, 1, 255, 128, 0, 25, 255]);
+        let mut px = [200, 100, 1, 255, 255, 0, 50, 255];
+        dim(&mut px, 50);
+        assert_eq!(px, [100, 50, 1, 255, 128, 0, 25, 255]);
         let all: Vec<u8> = (0..=255).flat_map(|c| [c, c, c, 255]).collect();
         for percent in 0..=100 {
-            dim(&all, percent, &mut out);
+            let mut out = all.clone();
+            dim(&mut out, percent);
             let right = |c: usize| ((c as u32 * percent + 50) / 100) as u8;
             assert!(out.chunks_exact(4).enumerate().all(|(c, px)| px == [right(c), right(c), right(c), 255]), "{percent}");
+        }
+    }
+
+    #[test]
+    fn only_what_changed_is_turned_again() {
+        let picture = |n: usize| (0..8 * 6).flat_map(|i| [(i * 5 + n) as u8, (i / 8) as u8, 9, 255]).collect::<Vec<u8>>();
+        let whole = |p: &Pixmap, way: Way| {
+            let (rgba, w, h) = orient(p, way.standing, way.rotate_180, way.height);
+            let (rgba, w, h) = turn(rgba, w, h, way.degrees);
+            let mut rgba = rgba.into_owned();
+            dim(&mut rgba, way.brightness);
+            (rgba, w, h)
+        };
+        let plain = Way { standing: false, rotate_180: false, height: 6, degrees: 0, brightness: 100 };
+        let ways = [
+            plain,
+            Way { rotate_180: true, brightness: 90, ..plain },
+            Way { brightness: 40, height: 4, degrees: 180, ..plain },
+            Way { height: 8, rotate_180: true, ..plain },
+            Way { standing: true, brightness: 70, ..plain },
+            Way { degrees: 90, ..plain },
+        ];
+        for (i, way) in ways.into_iter().enumerate() {
+            let mut p = Pixmap::new(8, 6).unwrap();
+            p.data_mut().copy_from_slice(&picture(0));
+            let mut t = Turned::default();
+            // The first time it is all, whatever is said.
+            assert_eq!(t.take(&p, way, Some(Spans::none(6))), None);
+            assert!((t.rgba.clone(), t.width, t.height) == whole(&p, way));
+            // Three pixels of the second row.
+            p.data_mut()[40..52].copy_from_slice(&picture(3)[40..52]);
+            let of = |across: std::ops::Range<usize>, row: usize| { let mut s = Spans::none(6); s.add(across, row..row + 1); Some(s) };
+            let changed = t.take(&p, way, of(2..5, 1));
+            assert!((t.rgba.clone(), t.width, t.height) == whole(&p, way), "{way:?}");
+            // Upside down, the second row is the last but one.
+            let wanted = [of(2..5, 1), of(3..6, 4), of(2..5, 1)];
+            assert_eq!(changed, wanted.into_iter().nth(i).flatten(), "{way:?}");
+            // Turned another way, or another picture, it is all again.
+            assert!(t.take(&p, Way { brightness: 55, ..way }, Some(Spans::none(6))).is_none() && t.take(&p.clone(), way, Some(Spans::none(6))).is_none());
+            assert!(t.rgba == whole(&p, way).0);
         }
     }
 

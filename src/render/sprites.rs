@@ -2,6 +2,7 @@
 //! nothing under them is drawn anew while only they move.
 
 use super::{CORNER, Canvas, Rect};
+use crate::spans::Spans;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
@@ -263,8 +264,23 @@ fn covered(card: &Rect, (x, y): (f32, f32), scale: f32) -> f32 {
     (0.5 - outside * scale).clamp(0.0, 1.0)
 }
 
+/// A sprite as it was laid on a picture: where the same is again, the same is seen.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Put {
+    /// Which it is, by where it is in memory.
+    sprite: usize,
+    place: (f32, f32),
+    flip: bool,
+    tall: f32,
+    behind: Vec<[f32; 4]>,
+    /// The columns and the rows of pixels it may be on, from one to before another.
+    across: (usize, usize),
+    down: (usize, usize),
+}
+
 /// What a sprite covers, as it was.
 pub(super) struct Under {
+    put: Put,
     left: usize,
     top: usize,
     width: usize,
@@ -318,7 +334,9 @@ impl Canvas {
         for line in self.pixmap.data().chunks_exact(row).skip(top).take(bottom as usize - top) {
             pixels.extend_from_slice(&line[left * 4..(left + width) * 4]);
         }
-        self.under.push(Under { left, top, width, pixels });
+        let cards = behind.iter().map(|r| [r.x, r.y, r.w, r.h]).collect();
+        let put = Put { sprite: s as *const Sprite as usize, place: (x, y), flip, tall, behind: cards, across: (left, left + width), down: (top, bottom as usize) };
+        self.under.push(Under { put, left, top, width, pixels });
         if behind.is_empty() && tall == 1.0 && s.put(&mut self.pixmap, (x, y), flip, self.scale) {
             return;
         }
@@ -371,6 +389,22 @@ impl Canvas {
         // The last one laid first: it may have covered others.
         lift(&mut self.pixmap, self.under.iter().rev());
         self.under.clear();
+    }
+
+    /// What may have changed since this was last asked, sprites and all; None if anything may.
+    pub fn take_changed(&mut self) -> Option<Spans> {
+        let now: Vec<Put> = self.under.iter().map(|u| u.put.clone()).collect();
+        let before = std::mem::replace(&mut self.laid, now);
+        let mut changed = self.changed.replace(Spans::none(self.pixmap.height() as usize))?;
+        let now = &self.laid;
+        let (gone, new) = (before.iter().filter(|p| !now.contains(p)), now.iter().filter(|p| !before.contains(p)));
+        // Those that stayed cover each other as before, unless another is on top now.
+        let (were, are) = (before.iter().filter(|p| now.contains(p)), now.iter().filter(|p| before.contains(p)));
+        let turned = if were.eq(are.clone()) { None } else { Some(are) };
+        for p in gone.chain(new).chain(turned.into_iter().flatten()) {
+            changed.add(p.across.0..p.across.1, p.down.0..p.down.1);
+        }
+        Some(changed)
     }
 
     /// Where something is drawn on the cards of the layout last drawn, be it
@@ -466,6 +500,68 @@ mod tests {
             assert_eq!((at(&c, 47.0, 25.0), at(&c, 57.0, 25.0)), ([0, 0, 255], [255, 0, 0]), "at {scale}");
             c.lift_sprites();
             assert!(c.pixmap.data() == before.data(), "at {scale}");
+        }
+    }
+
+    #[test]
+    fn it_is_known_what_changed() {
+        use crate::seasons::Season;
+        let (one, two) = (flag(), flag());
+        for season in [None, Some(Season::Winter)] {
+            let mut c = Canvas::new(100, 60).unwrap();
+            c.set_scene(season, 0.0);
+            let card = Rect::new(10.0, 10.0, 80.0, 40.0);
+            let draw = |c: &mut Canvas| {
+                c.begin("one");
+                c.plain_card(card);
+                c.lay_on_scene();
+            };
+            draw(&mut c);
+            let mut before = Pixmap::new(100, 60).unwrap();
+            // What is said has to cover what really changed, and is said to be all only where it may be.
+            let mut look = |c: &mut Canvas, all: bool, most: usize| {
+                let spans = c.take_changed();
+                assert_eq!(spans.is_none(), all, "{season:?}");
+                let spans: std::collections::HashMap<_, _> = spans.unwrap_or(Spans::all(100, 60)).rows().collect();
+                let differ = |x: usize, y: usize| c.pixmap.pixels()[y * 100 + x] != before.pixels()[y * 100 + x];
+                assert!((0..6000).all(|i| !differ(i % 100, i / 100) || spans.get(&(i / 100)).is_some_and(|s| s.contains(&(i % 100)))), "{season:?}");
+                assert!(all || spans.len() <= most && spans.values().all(|s| s.len() <= if most == 44 { 84 } else { 50 }), "{season:?}: {spans:?}");
+                before = c.pixmap.clone();
+            };
+            look(&mut c, true, 60);
+            look(&mut c, false, 0);
+            let put = |c: &mut Canvas, all: &[(&Sprite, f32, f32)]| {
+                c.lift_sprites();
+                all.iter().for_each(|(s, x, y)| c.put_sprite(s, (*x, *y), false, 1.0, &[]));
+            };
+            put(&mut c, &[(&one, 30.0, 20.0), (&two, 60.0, 50.0)]);
+            look(&mut c, false, 32);
+            // The same again is no change; only one of them moves; they change places; one is gone.
+            put(&mut c, &[(&one, 30.0, 20.0), (&two, 60.0, 50.0)]);
+            look(&mut c, false, 0);
+            put(&mut c, &[(&one, 30.0, 20.0), (&two, 35.0, 50.0)]);
+            look(&mut c, false, 16);
+            put(&mut c, &[(&one, 30.0, 20.0), (&two, 35.0, 22.0)]);
+            look(&mut c, false, 40);
+            put(&mut c, &[(&two, 35.0, 22.0), (&one, 30.0, 20.0)]);
+            look(&mut c, false, 20);
+            put(&mut c, &[(&one, 30.0, 20.0)]);
+            look(&mut c, false, 18);
+            // A card is drawn again by itself, the scene goes on, something scatters, and all is drawn again.
+            c.lift_sprites();
+            c.redraw(card, |c| c.fill_rect(Rect::new(20.0, 20.0, 9.0, 9.0), Rgba::hex(0x00FF00)));
+            look(&mut c, false, 44);
+            if season.is_some() {
+                c.set_scene(season, 3.0);
+                c.move_scene();
+                look(&mut c, true, 60);
+                c.scatter((50.0, 30.0), 1, 0.3);
+                look(&mut c, true, 60);
+                c.move_scene();
+                look(&mut c, true, 60);
+            }
+            draw(&mut c);
+            look(&mut c, true, 60);
         }
     }
 

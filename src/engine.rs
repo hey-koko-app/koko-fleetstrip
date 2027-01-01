@@ -15,7 +15,7 @@ use crate::floating;
 use crate::i18n::{Lang, Strings};
 use crate::layout::{self, Board, DEFAULT_SYMBOLS, Placed, Widget};
 use crate::metrics::{History, Sampler};
-use crate::output;
+use crate::output::{self, Turned, Way};
 use crate::panel::models::{Encoding, Identity, Pace};
 use crate::panel::{self, Found, MAX_JPEG, Panel, PanelError};
 use crate::platform;
@@ -726,8 +726,8 @@ struct Worker {
     /// When a picture with what plugins show was last drawn, and whether its colour was at half resolution for their sake.
     plugins_drawn: Instant,
     softened: bool,
-    /// The picture as dark as the panel is to be, whose memory the next one takes.
-    dimmed: Vec<u8>,
+    /// The picture as the panel takes it, of which the next one changes only some.
+    turned: Turned,
     /// The JPEG quality that did for the last of them, by its place among those tried.
     quality: usize,
     /// The pictures last sent to a panel that takes them in parts.
@@ -833,7 +833,7 @@ impl Worker {
             plugins_listen: false,
             plugins_drawn: Instant::now(),
             softened: false,
-            dimmed: Vec::new(),
+            turned: Turned::default(),
             quality: 0,
             parts: None,
             told: Instant::now(),
@@ -1608,6 +1608,8 @@ impl Worker {
             self.canvas = canvas;
         }
         self.plugins.shown(sampled);
+        // What of it may not be as in the one before.
+        let changed = self.canvas.as_mut().ok().and_then(|c| c.take_changed());
         let Ok(canvas) = &self.canvas else { return };
         let drawn = Instant::now();
         let Some(identity) = self.panel.as_ref().map(|p| p.identity.clone()) else { return };
@@ -1616,13 +1618,14 @@ impl Worker {
         // A panel that sits upside down in its case, mounted upside down, is upright.
         let over = display.rotate_180 != (identity.turn == 180);
         let height = if identity.shows_400_rows() { display.output_height() } else { identity.size.1 };
-        let (mut rgba, w, h) = output::orient(&canvas.pixmap, standing, over, height);
         // The calibration picture stays at full brightness, to show every edge clearly.
-        if display.brightness() < 100 && self.calibrate_until.is_none() {
-            output::dim(&rgba, display.brightness(), &mut self.dimmed);
-            rgba = self.dimmed.as_slice().into();
+        let brightness = if self.calibrate_until.is_none() { display.brightness() } else { 100 };
+        let way = Way { standing, rotate_180: over, height, degrees: identity.turn, brightness };
+        let changed = self.turned.take(&canvas.pixmap, way, changed);
+        let (rgba, w, h) = (&self.turned.rgba, self.turned.width, self.turned.height);
+        if let Some(parts) = &mut self.parts {
+            parts.note(changed.as_ref());
         }
-        let (rgba, w, h) = output::turn(rgba, w, h, identity.turn);
         // While a picture moves, colour at half resolution: the panel decodes such
         // pictures twice as fast. Always while a desktop comes in, smooth video or not.
         let smooth = self.calibrate_until.is_none() && (self.sliding() || self.softened || (display.smooth_video && self.moving()));
@@ -1634,16 +1637,16 @@ impl Worker {
                 let left = |gap: Duration| gap.saturating_sub(sampled.elapsed() + ENCODING).max(gap / 2);
                 // Only what changed is encoded again, unless all of it moves.
                 let most = identity.most_at(if self.softened { plugins::FPS } else { 1 });
-                let parts = if gap.is_none() && identity.takes_parts() { self.parts.get_or_insert_default().jpeg(&rgba, w, h, chroma, most) } else { None };
+                let parts = if gap.is_none() && identity.takes_parts() { self.parts.get_or_insert_default().jpeg(rgba, w, h, chroma, most) } else { None };
                 if parts.is_some() {
                     parts
                 } else if gap.is_none() && self.softened {
-                    output::jpeg_near(&rgba, w, h, chroma, identity.most_at(plugins::FPS), &mut self.quality)
+                    output::jpeg_near(rgba, w, h, chroma, identity.most_at(plugins::FPS), &mut self.quality)
                 } else {
-                    output::jpeg(&rgba, w, h, chroma, gap.map_or(MAX_JPEG, |gap| identity.most_in(left(gap).as_millis() as u64)))
+                    output::jpeg(rgba, w, h, chroma, gap.map_or(MAX_JPEG, |gap| identity.most_in(left(gap).as_millis() as u64)))
                 }
             }
-            Encoding::Rgb565 { big_endian } => Some(output::rgb565(&rgba, big_endian)),
+            Encoding::Rgb565 { big_endian } => Some(output::rgb565(rgba, big_endian)),
         };
         let Some(picture) = encoded else { return };
         let encoded = Instant::now();

@@ -3,6 +3,7 @@
 
 use super::{CORNER, Canvas, Rect};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
 
 /// The widest and highest picture taken, in pixels.
@@ -18,7 +19,19 @@ pub struct Sprite {
     foot: (f32, f32),
     /// Its one copy is for so many pixels per unit, with its foot between two pixels: see `fitted`.
     fitted: Option<f32>,
+    /// Copies like that for the canvases it was put on, the last one used last.
+    fits: RefCell<Vec<Fit>>,
 }
+
+/// A sprite drawn at `scale` pixels per unit, and how many pixels its foot is from the top left corner.
+struct Fit {
+    scale: f32,
+    picture: Pixmap,
+    foot: (i32, i32),
+}
+
+/// For so many canvases of different scales copies are kept: the panel's and the floating window's.
+const FITS: usize = 2;
 
 impl Sprite {
     pub fn from_png(png: &[u8], width: f32, foot: (f32, f32)) -> Result<Self, String> {
@@ -35,24 +48,27 @@ impl Sprite {
         while let Some(half) = sizes.last().filter(|p| p.width().min(p.height()) >= 16).and_then(halved) {
             sizes.push(half);
         }
-        Ok(Self { sizes, width, foot, fitted: None })
+        Ok(Self { sizes, width, foot, fitted: None, fits: RefCell::default() })
+    }
+
+    /// It drawn once for pictures of `scale` pixels per unit. None if that is too large.
+    fn fit(&self, scale: f32) -> Option<Fit> {
+        let height = self.area((0.0, 0.0), false, 1.0).h;
+        // How far it reaches from its foot, in pixels.
+        let [left, top] = [self.foot.0, self.foot.1].map(|v| (v * scale).ceil() + 1.0);
+        let [right, bottom] = [self.width - self.foot.0, height - self.foot.1].map(|v| (v * scale).ceil() + 1.0);
+        let (w, h, size) = (left + right, top + bottom, 1.0..=2.0 * LARGEST as f32);
+        let mut picture = if size.contains(&w) && size.contains(&h) { Pixmap::new(w as u32, h as u32)? } else { return None };
+        let (from, place) = self.placed((left, top), false, 1.0, scale);
+        picture.draw_pixmap(0, 0, from.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, place, None);
+        Some(Fit { scale, picture, foot: (left as i32, top as i32) })
     }
 
     /// The same for a picture of `scale` pixels per unit only: `figure` lays it down then without drawing it anew.
     pub fn fitted(self, scale: f32) -> Self {
-        let (height, foot) = (self.area((0.0, 0.0), false, 1.0).h, self.foot);
-        // How far it reaches from its foot, in pixels.
-        let [left, top] = [foot.0, foot.1].map(|v| (v * scale).ceil() + 1.0);
-        let [right, bottom] = [self.width - foot.0, height - foot.1].map(|v| (v * scale).ceil() + 1.0);
-        let (w, h) = (left + right, top + bottom);
-        let size = 1.0..=2.0 * LARGEST as f32;
-        if !size.contains(&w) || !size.contains(&h) {
-            return self;
-        }
-        let Some(mut one) = Pixmap::new(w as u32, h as u32) else { return self };
-        let (picture, place) = self.placed((left, top), false, 1.0, scale);
-        one.draw_pixmap(0, 0, picture.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, place, None);
-        Self { sizes: vec![one], width: w / scale, foot: (left / scale, top / scale), fitted: Some(scale) }
+        let Some(Fit { picture, foot, .. }) = self.fit(scale) else { return self };
+        let (width, foot) = (picture.width() as f32 / scale, (foot.0 as f32 / scale, foot.1 as f32 / scale));
+        Self { sizes: vec![picture], width, foot, fitted: Some(scale), fits: RefCell::default() }
     }
 
     /// Whether there is something of it at `point` while its foot is at `place`,
@@ -79,6 +95,26 @@ impl Sprite {
         let per_unit = |p: &Pixmap| p.width() as f32 / self.width;
         let fits = self.sizes.iter().rev().find(|p| per_unit(p) >= scale * 0.99).unwrap_or(&self.sizes[0]);
         (fits, per_unit(fits))
+    }
+
+    /// Lays it on a picture of `scale` pixels per unit, its foot between the pixels nearest to `place`, without drawing it
+    /// anew each time. False if it cannot be.
+    fn put(&self, on: &mut Pixmap, place: (f32, f32), flip: bool, scale: f32) -> bool {
+        let mut fits = self.fits.borrow_mut();
+        match fits.iter().position(|f| f.scale == scale) {
+            Some(i) => fits[i..].rotate_left(1),
+            None => {
+                let Some(fit) = self.fit(scale) else { return false };
+                if fits.len() == FITS {
+                    fits.remove(0);
+                }
+                fits.push(fit);
+            }
+        }
+        let Some(Fit { picture, foot, .. }) = fits.last() else { return false };
+        let left = if flip { picture.width() as i32 - foot.0 } else { foot.0 };
+        lay(on, picture, ((place.0 * scale).round() as i32 - left, (place.1 * scale).round() as i32 - foot.1), flip);
+        true
     }
 
     /// The copy to draw at `scale`, and how: its foot at `place`, in pixels, turned round and `tall` as `Canvas::put_sprite` has it.
@@ -264,7 +300,7 @@ impl Canvas {
         let (w, h) = (self.pixmap.width() as f32, self.pixmap.height() as f32);
         // What is blurred reaches a little further.
         let soft = if behind.is_empty() || self.backdrop.is_none() { 0 } else { (FROSTED * self.scale).round().max(1.0) as usize };
-        let more = 1.0 + 2.0 * soft as f32;
+        let more = 2.0 + 2.0 * soft as f32;
         let (left, right) = ((dx.min(far) - more).floor().clamp(0.0, w), (dx.max(far) + more).ceil().clamp(0.0, w));
         let (top, bottom) = ((dy - more).floor().clamp(0.0, h), (dy + picture.height() as f32 * down + more).ceil().clamp(0.0, h));
         if left >= right || top >= bottom {
@@ -278,9 +314,14 @@ impl Canvas {
         }
         let (left, top, width) = (left as usize, top as usize, (right - left) as usize);
         let row = self.pixmap.width() as usize * 4;
-        let lines = self.pixmap.data().chunks_exact(row).skip(top).take(bottom as usize - top);
-        let pixels = lines.flat_map(|line| &line[left * 4..(left + width) * 4]).copied().collect();
+        let mut pixels = Vec::with_capacity(width * (bottom as usize - top) * 4);
+        for line in self.pixmap.data().chunks_exact(row).skip(top).take(bottom as usize - top) {
+            pixels.extend_from_slice(&line[left * 4..(left + width) * 4]);
+        }
         self.under.push(Under { left, top, width, pixels });
+        if behind.is_empty() && tall == 1.0 && s.put(&mut self.pixmap, (x, y), flip, self.scale) {
+            return;
+        }
         let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
         if behind.is_empty() {
             self.pixmap.draw_pixmap(0, 0, picture.as_ref(), &paint, place, None);

@@ -709,6 +709,8 @@ struct Worker {
     scene_since: Instant,
     /// In the picture being drawn, only the scene moves: the cards are as last drawn, and when that was.
     scene_only: bool,
+    /// How many seconds the scene had gone on as it was last drawn: pictures for what moves over it may come more often.
+    scene_at: f64,
     cards_drawn: Instant,
     /// The clicks of the last seconds that something scatters from, and how many there ever were.
     scattered: Vec<Scattered>,
@@ -721,6 +723,8 @@ struct Worker {
     /// When a picture with what plugins show was last drawn, and whether its colour was at half resolution for their sake.
     plugins_drawn: Instant,
     softened: bool,
+    /// The picture as dark as the panel is to be, whose memory the next one takes.
+    dimmed: Vec<u8>,
     /// The JPEG quality that did for the last of them, by its place among those tried.
     quality: usize,
     /// When they were last told where things are.
@@ -814,6 +818,7 @@ impl Worker {
             season: None,
             scene_since: Instant::now(),
             scene_only: false,
+            scene_at: 0.0,
             cards_drawn: Instant::now(),
             scattered: Vec::new(),
             clicks: 0,
@@ -822,6 +827,7 @@ impl Worker {
             plugins_listen: false,
             plugins_drawn: Instant::now(),
             softened: false,
+            dimmed: Vec::new(),
             quality: 0,
             told: Instant::now(),
             told_of: Vec::new(),
@@ -1558,6 +1564,11 @@ impl Worker {
         if !self.scene_only {
             self.cards_drawn = sampled;
         }
+        // Not quite a whole frame of it is enough: those who ask for more pictures do so at times of their own.
+        let scene = self.scene_since.elapsed().as_secs_f64();
+        if !self.scene_only || (scene - self.scene_at).abs() > 0.9 * SCENE_FRAME.as_secs_f64() {
+            self.scene_at = scene;
+        }
         self.plugins_drawn = sampled;
         self.scattered.retain(|s| s.since.elapsed().as_secs_f32() < scatter::LIFE);
         // While something moves over the cards: neither panel known well takes as many pictures a second in full colour.
@@ -1592,7 +1603,8 @@ impl Worker {
         let (mut rgba, w, h) = output::orient(&canvas.pixmap, standing, over, height);
         // The calibration picture stays at full brightness, to show every edge clearly.
         if display.brightness() < 100 && self.calibrate_until.is_none() {
-            output::dim(rgba.to_mut(), display.brightness());
+            output::dim(&rgba, display.brightness(), &mut self.dimmed);
+            rgba = self.dimmed.as_slice().into();
         }
         let (rgba, w, h) = output::turn(rgba, w, h, identity.turn);
         // While a picture moves, colour at half resolution: the panel decodes such
@@ -1657,7 +1669,7 @@ impl Worker {
     /// The same without what plugins show, and what scatters, over it.
     fn paint_cards(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.set_theme(Theme::on(self.mode(), self.season.is_some()));
-        canvas.set_scene(self.season, self.scene_since.elapsed().as_secs_f64());
+        canvas.set_scene(self.season, self.scene_at);
         if self.scene_only && (canvas.move_scene() || canvas.stands()) {
             return;
         }

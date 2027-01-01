@@ -16,6 +16,12 @@ pub fn orient(p: &Pixmap, standing: bool, rotate_180: bool, height: u32) -> (Cow
         return (Cow::Borrowed(p.data()), w as u32, h as u32);
     }
     let out_h = (height as usize).max(h);
+    if !standing && out_h == h {
+        // The last pixel first.
+        let mut out = vec![0u8; w * h * 4];
+        out.chunks_exact_mut(4).zip(p.data().rchunks_exact(4)).for_each(|(o, i)| o.copy_from_slice(i));
+        return (Cow::Owned(out), w as u32, h as u32);
+    }
     let mut out = vec![0u8; w * out_h * 4];
     for px in out.chunks_exact_mut(4) {
         px[3] = 255;
@@ -47,20 +53,16 @@ pub fn orient(p: &Pixmap, standing: bool, rotate_180: bool, height: u32) -> (Cow
     (Cow::Owned(out), w as u32, out_h as u32)
 }
 
-/// Darkens the picture to `percent` of its brightness. The panel has no control
+/// The picture at `percent` of its brightness, into `out`. The panel has no control
 /// of its own backlight (its maker's app does the same), so every colour value
 /// is scaled: 50 looks about half as bright. Black stays as black as the panel
 /// shows it.
-pub fn dim(rgba: &mut [u8], percent: u32) {
-    if percent >= 100 {
-        return;
-    }
-    let scaled: [u8; 256] = std::array::from_fn(|c| ((c as u32 * percent + 50) / 100) as u8);
-    for px in rgba.chunks_exact_mut(4) {
-        for c in &mut px[..3] {
-            *c = scaled[*c as usize];
-        }
-    }
+pub fn dim(rgba: &[u8], percent: u32, out: &mut Vec<u8>) {
+    let percent = percent.min(100);
+    out.clear();
+    // Divided by 100, as no number here is large. In a form that many are done at once.
+    out.extend(rgba.iter().map(|c| ((*c as u32 * percent + 50) * 5243 >> 19) as u8));
+    out.chunks_exact_mut(4).for_each(|px| px[3] = 255);
 }
 
 /// Turns a picture clockwise by a quarter (90) or three (270), for panels whose
@@ -187,6 +189,8 @@ mod tests {
         p.data_mut().copy_from_slice(&[1, 1, 1, 255, 2, 2, 2, 255]);
         let (v, w, h) = orient(&p, false, true, 3);
         assert_eq!((w, h), (2, 3));
+        // As high as it is, nothing is added.
+        assert_eq!(orient(&p, false, true, 1).0[..], [2, 2, 2, 255, 1, 1, 1, 255]);
         // Row 1 holds the picture, reversed; rows 0 and 2 are black.
         assert_eq!(&v[8..16], &[2, 2, 2, 255, 1, 1, 1, 255]);
         assert_eq!(&v[0..4], &[0, 0, 0, 255]);
@@ -243,13 +247,16 @@ mod tests {
     }
 
     #[test]
-    fn dimming_scales_colours_and_keeps_alpha() {
-        let mut px = [200, 100, 1, 255, 255, 0, 50, 128];
-        dim(&mut px, 50);
-        assert_eq!(px, [100, 50, 1, 255, 128, 0, 25, 128]);
-        let mut px = [200, 100, 1, 255];
-        dim(&mut px, 100);
-        assert_eq!(px, [200, 100, 1, 255]);
+    fn dimming_scales_colours() {
+        let mut out = vec![9; 3];
+        dim(&[200, 100, 1, 255, 255, 0, 50, 255], 50, &mut out);
+        assert_eq!(out, [100, 50, 1, 255, 128, 0, 25, 255]);
+        let all: Vec<u8> = (0..=255).flat_map(|c| [c, c, c, 255]).collect();
+        for percent in 0..=100 {
+            dim(&all, percent, &mut out);
+            let right = |c: usize| ((c as u32 * percent + 50) / 100) as u8;
+            assert!(out.chunks_exact(4).enumerate().all(|(c, px)| px == [right(c), right(c), right(c), 255]), "{percent}");
+        }
     }
 
     /// The sampling factors of each component in a baseline JPEG's frame header.

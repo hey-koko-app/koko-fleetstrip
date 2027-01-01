@@ -325,6 +325,7 @@ pub fn empty(c: &mut Canvas, t: &Strings) {
 /// its own lit, in a pill at the bottom of the picture. `opacity` from 1 to 0
 /// as it fades out.
 pub fn toast(c: &mut Canvas, name: &str, index: usize, count: usize, opacity: f32) {
+    c.spoil();
     let th = c.theme();
     let fade = |color: crate::theme::Rgba| color.alpha(color.a * opacity.clamp(0.0, 1.0));
     let (w, h) = (c.width(), c.height());

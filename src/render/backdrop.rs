@@ -17,8 +17,10 @@ const FROST: f32 = 14.0;
 pub(super) struct Backdrop {
     season: Season,
     mode: Mode,
-    /// Seconds the scene has gone on.
+    /// Seconds the scene has gone on, and those it had as it was drawn, while the
+    /// picture is that with the cards on it and nothing else.
     at: f64,
+    drawn: Option<f64>,
     /// The part of the scene that stands still, and a small blurred copy of it, a pixel to
     /// a block, with what stirs on it: blurred, that needs not stir.
     sharp: Pixmap,
@@ -76,7 +78,7 @@ impl Canvas {
         scene::stirring(season, mode, &mut ground, (self.width, self.height), self.scale, 0.0, None);
         let frost = averaged(&ground, self.frost_block())?;
         let (ground_key, open, cards) = (String::new(), Vec::new(), Vec::new());
-        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key, open, cards, front: None, going: None, coming: false })
+        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key, open, cards, front: None, going: None, coming: false, drawn: None })
     }
 
     /// `FROST` in pixels.
@@ -102,17 +104,19 @@ impl Canvas {
     }
 
     /// The scene as it is now under the cards as last drawn. False, and nothing
-    /// done, if there is no scene or nothing was drawn on it yet.
+    /// done, if there is no scene or nothing was drawn on it yet. It is not drawn
+    /// again if it has not gone on since.
     pub fn move_scene(&mut self) -> bool {
         let ready = self.backdrop.as_ref().is_some_and(|b| b.front.is_some());
-        if ready {
+        if ready && self.backdrop.as_ref().is_some_and(|b| b.drawn != Some(b.at)) {
             self.move_scene_on();
         }
         ready
     }
 
     fn move_scene_on(&mut self) {
-        let Some(b) = &self.backdrop else { return };
+        let Some(b) = &mut self.backdrop else { return };
+        b.drawn = Some(b.at);
         self.pixmap.data_mut().copy_from_slice(b.ground.data());
         scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
         if let Some(front) = &b.front {
@@ -120,9 +124,17 @@ impl Canvas {
         }
     }
 
+    /// Something is drawn over the picture that the next one is not to have.
+    pub fn spoil(&mut self) {
+        if let Some(b) = &mut self.backdrop {
+            b.drawn = None;
+        }
+    }
+
     /// Draws over everything what scattered at the point `from` of the picture `t` seconds ago,
     /// if there is a scene. It is gone with the next picture, which a scene is under all of.
     pub fn scatter(&mut self, from: (f32, f32), seed: u32, t: f32) {
+        self.spoil();
         if let Some(b) = &self.backdrop {
             scatter::scatter(b.season, b.mode, &mut self.pixmap, self.scale, from, seed, t);
         }
@@ -151,6 +163,7 @@ impl Canvas {
     /// desktop go and those of the other come, each with what is blurred under them.
     pub(super) fn slide_on_scene(&mut self, k: f32, way: i32) {
         let Some(b) = &mut self.backdrop else { return };
+        b.drawn = None;
         if k >= 1.0 {
             b.drop_held();
             self.move_scene();
@@ -267,6 +280,28 @@ mod tests {
         // The calibration picture leaves nothing to lay on a scene.
         c.end_layout();
         assert!(!c.move_scene());
+    }
+
+    #[test]
+    fn a_scene_that_has_not_gone_on_is_not_drawn_again() {
+        let mut c = canvas(Some(Season::Winter), 1.0);
+        draw(&mut c, "one", 0xFF0000);
+        let before = c.pixmap.clone();
+        // A mark nobody took off shows whether it was.
+        let mark = |c: &mut Canvas| c.pixmap.data_mut()[..4].copy_from_slice(&[1, 2, 3, 255]);
+        let marked = |c: &Canvas| at(c, 0, 0) == (1, 2, 3, 255);
+        mark(&mut c);
+        c.set_scene(Some(Season::Winter), 1.0);
+        assert!(c.move_scene() && marked(&c));
+        c.set_scene(Some(Season::Winter), 1.1);
+        assert!(c.move_scene() && !marked(&c));
+        // It is after something was laid over it, as a desktop's name is, or petals that scatter.
+        c.set_scene(Some(Season::Winter), 1.0);
+        for over in [Canvas::spoil, |c: &mut Canvas| c.scatter((70.0, 50.0), 1, 0.3)] {
+            mark(&mut c);
+            over(&mut c);
+            assert!(c.move_scene() && c.pixmap.data() == before.data());
+        }
     }
 
     #[test]

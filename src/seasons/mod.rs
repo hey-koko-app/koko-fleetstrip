@@ -1,5 +1,7 @@
-//! The four seasons as backgrounds: which it is now, and (`scene`) what each looks like.
+//! The four seasons as backgrounds: which it is now, (`scene`) what each looks
+//! like, and (`scatter`) what flies up where one is clicked.
 
+pub mod scatter;
 pub mod scene;
 
 use crate::feeds::weather;

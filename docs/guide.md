@@ -198,6 +198,12 @@ calendar begins them on: spring from early February, summer from early May,
 autumn from early August and winter from early November. In a time zone south of
 the equator they are the other way round.
 
+Click the floating window, and something of the season scatters from there for
+two or three seconds: cherry blossoms in spring, green leaves in summer, yellow
+ones in autumn, snowflakes in winter. The panel shows it too while it has the
+same picture. A click on a session, or on what a plugin shows, does what it
+always does instead.
+
 A background moves slowly, at eight pictures a second, all in full colour
 resolution, so that text stays as sharp as without one. On an M6 Mac mini that
 takes some 2% of a CPU core more for the floating window at 50%, and some 10%

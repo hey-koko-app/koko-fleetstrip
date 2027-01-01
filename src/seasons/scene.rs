@@ -17,7 +17,7 @@ const PACE: f64 = 0.25;
 /// Draws the part of the scene that stands still over all of `p`, a picture of
 /// `width` x `height` units at `scale` pixels per unit.
 pub fn still(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32) {
-    let mut b = Brush { p, w: width, h: height, k: scale, open: None };
+    let mut b = Brush::on(p, (width, height), scale);
     match (season, mode) {
         (Season::Spring, Mode::Dark) => b.spring_night(),
         (Season::Spring, Mode::Light) => b.spring_day(),
@@ -67,11 +67,11 @@ pub fn stirring(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f3
 /// place as `stirring` does, and what moves behind and before it.
 pub fn moving(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32, f32), scale: f32, t: f64, open: Option<&[u8]>) {
     if season == Season::Summer {
-        let mut b = Brush { p, w: width, h: height, k: scale, open: None };
+        let mut b = Brush::on(p, (width, height), scale);
         if mode == Mode::Dark { b.stars(t * PACE) } else { b.clouds(t * PACE) }
     }
     stirring(season, mode, p, (width, height), scale, t, open);
-    let mut b = Brush { p, w: width, h: height, k: scale, open: None };
+    let mut b = Brush::on(p, (width, height), scale);
     let t = t * PACE;
     match (season, mode) {
         (Season::Spring, mode) => b.petals(mode, t),
@@ -86,7 +86,7 @@ pub fn moving(season: Season, mode: Mode, p: &mut Pixmap, (width, height): (f32,
 }
 
 /// A number from 0 to 1, always the same for `n` and `k`: a scene is as if by chance, and the same each time.
-fn chance(n: u32, k: u32) -> f32 {
+pub(super) fn chance(n: u32, k: u32) -> f32 {
     let mut x = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (k as u64 + 1).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^= x >> 30;
     x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -97,7 +97,7 @@ fn chance(n: u32, k: u32) -> f32 {
 }
 
 /// The same as an angle.
-fn turned(n: u32, k: u32) -> f32 {
+pub(super) fn turned(n: u32, k: u32) -> f32 {
     chance(n, k) * TAU as f32
 }
 
@@ -108,7 +108,7 @@ fn drift(from: f32, speed: f32, span: f32, t: f64) -> f32 {
 }
 
 /// To and fro between -1 and 1, `pace` radians a second.
-fn swing(t: f64, pace: f32, phase: f32) -> f32 {
+pub(super) fn swing(t: f64, pace: f32, phase: f32) -> f32 {
     ((t * pace as f64).rem_euclid(TAU) as f32 + phase).sin()
 }
 
@@ -119,26 +119,37 @@ fn ridge(x: f32, y: f32, up: f32, long: f32, seed: u32) -> f32 {
 }
 
 /// Shapes about 1 across to either side of (0, 0), as points.
-type Shape = &'static [(f32, f32)];
+pub(super) type Shape = &'static [(f32, f32)];
 
-const PETAL: Shape =
+pub(super) const PETAL: Shape =
     &[(0.0, 1.0), (0.38, 0.62), (0.58, 0.1), (0.52, -0.45), (0.28, -0.88), (0.0, -0.66), (-0.28, -0.88), (-0.52, -0.45), (-0.58, 0.1), (-0.38, 0.62)];
 #[rustfmt::skip]
-const MAPLE: Shape = &[
+pub(super) const MAPLE: Shape = &[
     (0.0, -1.0), (0.14, -0.66), (0.32, -0.74), (0.27, -0.36), (0.56, -0.60), (0.62, -0.42), (0.96, -0.38), (0.80, -0.16), (0.90, -0.02),
     (0.44, 0.22), (0.50, 0.38), (0.07, 0.32), (0.05, 0.95), (-0.05, 0.95), (-0.07, 0.32), (-0.50, 0.38), (-0.44, 0.22), (-0.90, -0.02),
     (-0.80, -0.16), (-0.96, -0.38), (-0.62, -0.42), (-0.56, -0.60), (-0.27, -0.36), (-0.32, -0.74), (-0.14, -0.66),
 ];
 /// The half of a maple leaf the light does not fall on.
 #[rustfmt::skip]
-const MAPLE_SHADE: Shape = &[
+pub(super) const MAPLE_SHADE: Shape = &[
     (0.0, -1.0), (-0.14, -0.66), (-0.32, -0.74), (-0.27, -0.36), (-0.56, -0.60), (-0.62, -0.42), (-0.96, -0.38), (-0.80, -0.16),
     (-0.90, -0.02), (-0.44, 0.22), (-0.50, 0.38), (-0.07, 0.32), (0.0, 0.32),
 ];
 /// A green leaf's two halves, either side of its rib: the one the light falls on, with the stalk, and the other.
-const LEAF_LIT: Shape =
+pub(super) const LEAF_LIT: Shape =
     &[(0.0, -1.0), (0.20, -0.72), (0.36, -0.38), (0.42, -0.02), (0.34, 0.34), (0.16, 0.62), (0.04, 0.74), (0.05, 1.05), (-0.03, 1.05), (0.0, 0.74)];
-const LEAF_SHADE: Shape = &[(0.0, -1.0), (-0.20, -0.72), (-0.36, -0.38), (-0.42, -0.02), (-0.34, 0.34), (-0.16, 0.62), (0.0, 0.74)];
+pub(super) const LEAF_SHADE: Shape = &[(0.0, -1.0), (-0.20, -0.72), (-0.36, -0.38), (-0.42, -0.02), (-0.34, 0.34), (-0.16, 0.62), (0.0, 0.74)];
+
+/// Adds `shape` to a path, its middle at (x, y), `size` large, as `wide` as it is seen from the side, and turned by `turn`.
+pub(super) fn add(pb: &mut PathBuilder, shape: Shape, (x, y): (f32, f32), size: f32, wide: f32, turn: f32) {
+    let (sin, cos) = turn.sin_cos();
+    for (i, &(px, py)) in shape.iter().enumerate() {
+        let (px, py) = (px * size * wide, py * size);
+        let (px, py) = (x + px * cos - py * sin, y + px * sin + py * cos);
+        if i == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
+    }
+    pb.close();
+}
 
 /// How far a leaf reaches from its middle, stalk and all, and where the end of its stalk is.
 const REACH: f32 = 1.1;
@@ -227,7 +238,7 @@ fn breeze(tree: &Tree, (x, y): (f32, f32), t: f64) -> (f32, f32) {
 }
 
 /// Draws on a picture in the layout's units.
-struct Brush<'a> {
+pub(super) struct Brush<'a> {
     p: &'a mut Pixmap,
     w: f32,
     h: f32,
@@ -237,12 +248,19 @@ struct Brush<'a> {
     open: Option<&'a [u8]>,
 }
 
+impl<'a> Brush<'a> {
+    /// For all of a picture of `w` x `h` units at `k` pixels per unit.
+    pub(super) fn on(p: &'a mut Pixmap, (w, h): (f32, f32), k: f32) -> Self {
+        Brush { p, w, h, k, open: None }
+    }
+}
+
 impl Brush<'_> {
     fn scaled(&self) -> Transform {
         Transform::from_scale(self.k, self.k)
     }
 
-    fn fill(&mut self, shapes: PathBuilder, c: Rgba) {
+    pub(super) fn fill(&mut self, shapes: PathBuilder, c: Rgba) {
         if let Some(path) = shapes.finish() {
             self.p.fill_path(&path, &plain(c), FillRule::Winding, self.scaled(), None);
         }
@@ -281,7 +299,7 @@ impl Brush<'_> {
     }
 
     /// A disc with a soft edge of a pixel.
-    fn disc(&mut self, x: f32, y: f32, radius: f32, c: Rgba) {
+    pub(super) fn disc(&mut self, x: f32, y: f32, radius: f32, c: Rgba) {
         let r = radius * self.k;
         self.round(x, y, r + 0.5, c, |square| c.a * (r + 0.5 - square.sqrt()).clamp(0.0, 1.0));
     }
@@ -530,13 +548,7 @@ impl Brush<'_> {
                 let turn = drift(turned(n, 6), (chance(n, 8) - 0.5) * 0.8, TAU as f32, t) + swing(t, pace * 0.9, turned(n, 7)) * 1.3;
                 // Seen more or less from the side.
                 let wide = 0.35 + 0.65 * swing(t, pace * 1.3, turned(n, 9)).abs();
-                let (sin, cos) = turn.sin_cos();
-                for (j, &(px, py)) in f.shape.iter().enumerate() {
-                    let (px, py) = (px * size * wide, py * size);
-                    let (px, py) = (x + px * cos - py * sin, y + px * sin + py * cos);
-                    if j == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
-                }
-                pb.close();
+                add(&mut pb, f.shape, (x, y), size, wide, turn);
             }
             self.fill(pb, c);
         }

@@ -5,7 +5,7 @@
 //! not draw them again (`Canvas::move_scene`).
 
 use super::{CORNER, Canvas, Rect, lay, passing, rounded};
-use crate::seasons::{Season, scene};
+use crate::seasons::{Season, scatter, scene};
 use crate::theme::Mode;
 use tiny_skia::{FillRule, FilterQuality, Mask, Pixmap, Transform};
 
@@ -117,6 +117,14 @@ impl Canvas {
         scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
         if let Some(front) = &b.front {
             lay(&mut self.pixmap, front, (0, 1.0));
+        }
+    }
+
+    /// Draws over everything what scattered at the point `from` of the picture `t` seconds ago,
+    /// if there is a scene. It is gone with the next picture, which a scene is under all of.
+    pub fn scatter(&mut self, from: (f32, f32), seed: u32, t: f32) {
+        if let Some(b) = &self.backdrop {
+            scatter::scatter(b.season, b.mode, &mut self.pixmap, self.scale, from, seed, t);
         }
     }
 
@@ -259,6 +267,28 @@ mod tests {
         // The calibration picture leaves nothing to lay on a scene.
         c.end_layout();
         assert!(!c.move_scene());
+    }
+
+    #[test]
+    fn what_scatters_is_over_the_cards_and_leaves_no_trace() {
+        for season in Season::ALL {
+            let mut c = canvas(Some(season), 0.0);
+            draw(&mut c, "one", 0xFF0000);
+            let before = c.pixmap.clone();
+            c.scatter((70.0, 50.0), 1, 0.3);
+            let on = |r: Rect, c: &Canvas| {
+                let all = (0..240 * 100).filter(|i| r.contains((i % 240) as f32, (i / 240) as f32));
+                all.filter(|&i| c.pixmap.pixels()[i as usize] != before.pixels()[i as usize]).count()
+            };
+            assert!(on(TEXT, &c) > 0 && on(CARD, &c) > 100, "{season:?}");
+            assert!(c.move_scene() && c.pixmap.data() == before.data(), "{season:?}");
+        }
+        // Without a season there is nothing to scatter.
+        let mut c = canvas(None, 0.0);
+        draw(&mut c, "one", 0xFF0000);
+        let before = c.pixmap.clone();
+        c.scatter((70.0, 50.0), 1, 0.3);
+        assert!(c.pixmap.data() == before.data());
     }
 
     /// As a page of machines comes in: a card drawn on a layer is as much glass as any.

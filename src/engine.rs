@@ -22,7 +22,7 @@ use crate::platform;
 use crate::plugins::{self, Heard, Offered, Stage};
 use crate::render::Canvas;
 use crate::screens::{self, EditView};
-use crate::seasons::{Season, scene};
+use crate::seasons::{Season, scatter, scene};
 use crate::theme::{Mode, Theme};
 use crate::timefmt::LocalTime;
 use crate::widgets::Data;
@@ -212,7 +212,7 @@ impl Engine {
                         // While a picture moves, pictures between the seconds too.
                         let wake = if w.repaint {
                             now
-                        } else if w.scene_paces() && w.next_frame + SCENE_FRAME / 2 > deadline {
+                        } else if w.scene_pace().is_some_and(|gap| w.next_frame + gap / 2 > deadline) {
                             // The picture of the next second is about to come, and is the scene's next too.
                             deadline
                         } else if w.frame_gap().is_some() {
@@ -516,8 +516,10 @@ const WAVE_FRAME: Duration = Duration::from_millis(200);
 /// Eight a second are smooth enough for what falls slowly, and few enough for
 /// the panel to be sent them in full colour resolution, which keeps text sharp.
 const SCENE_FRAME: Duration = Duration::from_millis(125);
-/// The least time between pictures for what plugins show.
+/// The least time between pictures for what plugins show, and for what scatters from a click.
 const PLUGIN_FRAME: Duration = Duration::from_millis(38);
+/// How many clicks what scatters from shows of at a time.
+const SCATTERED: usize = 12;
 /// How long texts may be elsewhere before plugins are told: many change every second, and move a little.
 const RETELL: Duration = Duration::from_secs(10);
 /// About how long it takes to encode a picture that moves.
@@ -557,6 +559,16 @@ fn on_show(panel: Option<Board>, window: WindowKind, strip: Board) -> Vec<Board>
         shown.push(board);
     }
     shown
+}
+
+/// A click petals, leaves or snowflakes scatter from.
+struct Scattered {
+    board: Board,
+    /// In the board's units.
+    at: (f32, f32),
+    since: Instant,
+    /// By which they scatter in a way of their own.
+    seed: u32,
 }
 
 struct Worker {
@@ -669,6 +681,9 @@ struct Worker {
     /// In the picture being drawn, only the scene moves: the cards are as last drawn, and when that was.
     scene_only: bool,
     cards_drawn: Instant,
+    /// The clicks of the last seconds that something scatters from, and how many there ever were.
+    scattered: Vec<Scattered>,
+    clicks: u32,
     plugins: plugins::Host,
     /// When a picture with what plugins show was last drawn, and whether its colour was at half resolution for their sake.
     plugins_drawn: Instant,
@@ -765,6 +780,8 @@ impl Worker {
             scene_since: Instant::now(),
             scene_only: false,
             cards_drawn: Instant::now(),
+            scattered: Vec::new(),
+            clicks: 0,
             plugins,
             plugins_drawn: Instant::now(),
             softened: false,
@@ -1290,8 +1307,8 @@ impl Worker {
         self.present((sampled - started).as_secs_f64() * 1e3);
         self.tell_plugins();
         // This picture took its turn among those of the scene.
-        if self.scene_paces() {
-            self.next_frame = started + SCENE_FRAME;
+        if let Some(gap) = self.scene_pace() {
+            self.next_frame = started + gap;
         }
     }
 
@@ -1347,9 +1364,11 @@ impl Worker {
             && (self.panel.is_some() || self.edit.is_some() || (floating::supported() && self.window_shows() != WindowKind::Off))
     }
 
-    /// Whether it sets the pace: nothing moves that wants more pictures than it does.
-    fn scene_paces(&self) -> bool {
-        self.scene_moves() && self.cards_still()
+    /// The time between pictures if it sets that, as nothing on the cards
+    /// moves that wants more of them: less while something scatters over them.
+    fn scene_pace(&self) -> Option<Duration> {
+        let gap = if self.scatters(None) { PLUGIN_FRAME } else { SCENE_FRAME };
+        (self.scene_moves() && self.cards_still()).then_some(gap)
     }
 
     /// Whether nothing on the cards moves at full pace, nor the cards themselves.
@@ -1385,6 +1404,14 @@ impl Worker {
         let still = self.softened && !self.plugins.flows(Instant::now());
         let due = if still { Some(self.plugins_drawn) } else { self.plugins.due() };
         due.map(|t| t.max(self.plugins_drawn + PLUGIN_FRAME))
+    }
+
+    /// Whether something scatters from a click on `board`, or on any.
+    fn scatters(&self, board: Option<Board>) -> bool {
+        self.season.is_some()
+            && self.edit.is_none()
+            && self.calibrate_until.is_none()
+            && self.scattered.iter().any(|s| board.is_none_or(|b| b == s.board))
     }
 
     /// Tells plugins where things are on the picture they show something on:
@@ -1426,7 +1453,7 @@ impl Worker {
     }
 
     /// The time between pictures while one moves, or None: every `frame_time`
-    /// while `moving`; every `SCENE_FRAME` for a season behind the cards, and
+    /// while `moving`; as `scene_pace` has it for a season behind the cards, and
     /// every `WAVE_FRAME` if all that moves is a wave through some words.
     fn frame_gap(&self) -> Option<Duration> {
         if self.edit_sliding() {
@@ -1436,12 +1463,10 @@ impl Worker {
             return Some(self.slide_frame());
         }
         if self.moving() {
-            return Some(self.frame_time());
+            let gap = self.frame_time();
+            return Some(if self.scatters(None) { gap.min(PLUGIN_FRAME) } else { gap });
         }
-        if self.scene_moves() {
-            return Some(SCENE_FRAME);
-        }
-        self.waving().then_some(WAVE_FRAME)
+        self.scene_pace().or(self.waving().then_some(WAVE_FRAME))
     }
 
     /// A picture between the seconds, while one moves: nothing is read again but the moving pictures.
@@ -1482,8 +1507,10 @@ impl Worker {
             self.cards_drawn = sampled;
         }
         self.plugins_drawn = sampled;
+        self.scattered.retain(|s| s.since.elapsed().as_secs_f32() < scatter::LIFE);
         // While something moves over the cards: neither panel known well takes as many pictures a second in full colour.
-        self.softened = self.panel.is_some() && self.plugins_board().is_some() && self.plugins.flows(sampled);
+        let flows = self.plugins_board().is_some() && self.plugins.flows(sampled);
+        self.softened = self.panel.is_some() && (flows || self.scatters(Some(self.panel_board())));
         let shared = self.draw_window();
         let window_drawn = Instant::now();
         // What the window drew is no picture for a panel that only comes now.
@@ -1564,12 +1591,18 @@ impl Worker {
     fn paint(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.lift_sprites();
         self.paint_cards(canvas, board, calibrating, edit);
-        if !calibrating && edit.is_none() && self.plugins_board() == Some(board) {
+        if calibrating || edit.is_some() {
+            return;
+        }
+        if self.plugins_board() == Some(board) {
             self.plugins.draw(canvas, self.plugins_drawn);
+        }
+        for s in self.scattered.iter().filter(|s| s.board == board) {
+            canvas.scatter(s.at, s.seed, s.since.elapsed().as_secs_f32());
         }
     }
 
-    /// The same without what plugins show over it.
+    /// The same without what plugins show, and what scatters, over it.
     fn paint_cards(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.set_theme(Theme::on(self.mode(), self.season.is_some()));
         canvas.set_scene(self.season, self.scene_since.elapsed().as_secs_f64());
@@ -1712,7 +1745,8 @@ impl Worker {
 
     /// A click on the floating window: on what a plugin shows, the plugin hears
     /// of it; on a Claude Code session, its reply counts as seen and the app it
-    /// runs in comes to the front. Returns true if the picture changes.
+    /// runs in comes to the front. Anywhere else, something of the season behind
+    /// the cards scatters. Returns true if the picture changes at once.
     fn click(&mut self, (fx, fy): (f64, f64)) -> bool {
         let show = self.window_shows();
         if self.edit.is_some() || show == WindowKind::Off {
@@ -1734,6 +1768,15 @@ impl Worker {
         let Some((session, of_codex)) = hit else {
             if for_plugins {
                 self.plugins.clicked_beside((x, y));
+            }
+            if self.season.is_some() {
+                // Of many clicks in a row, the first are the ones nearly gone.
+                let many = self.scattered.len().saturating_sub(SCATTERED - 1);
+                self.scattered.drain(..many);
+                self.clicks = self.clicks.wrapping_add(1);
+                self.scattered.push(Scattered { board, at: (x, y), since: Instant::now(), seed: self.clicks });
+                // At once rather than with the scene's next picture.
+                self.next_frame = self.next_frame.min(self.plugins_drawn + PLUGIN_FRAME);
             }
             return false;
         };

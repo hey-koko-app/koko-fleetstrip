@@ -3,7 +3,7 @@ use super::*;
 const AREA: Area = Area { free: Rect::new(40.0, 30.0, 1500.0, 900.0), screen: (1540.0, 1000.0), scale: 2.0 };
 
 fn window(id: u32, x: f32, y: f32, w: f32, h: f32) -> Window {
-    Window { id, pid: id as i32 * 10, rect: Rect::new(x, y, w, h) }
+    Window { id, pid: id as i32 * 10, rect: Rect::new(x, y, w, h), widget: false }
 }
 
 fn stage(windows: &[Window], moving: &[u32], told: &[(u32, &'static str)], busy: Option<Rect>) -> Option<Stage> {
@@ -46,6 +46,28 @@ fn of_a_window_half_off_the_screen_its_edge_on_it_counts() {
     // One as large as what is free has no edge with room above it, and one that has the whole screen is alone there.
     assert!(stage(&[window(1, 40.0, 30.0, 1500.0, 900.0)], &[], &[], None).unwrap().cards.is_empty());
     assert!(stage(&[window(2, 300.0, 300.0, 300.0, 300.0), window(1, 0.0, 0.0, 1540.0, 1000.0)], &[], &[], None).is_none());
+}
+
+#[test]
+fn of_a_window_half_behind_others_its_sides_count_as_far_as_they_are_seen() {
+    // The second one's left side is behind the first but for its lower part; of its right side all is seen.
+    let all = [window(1, 340.0, 230.0, 600.0, 400.0), window(2, 740.0, 330.0, 500.0, 500.0)];
+    let sides = |s: Stage| s.sides.into_iter().map(|s| (s.widget, s.x, s.y, s.height, s.right)).collect::<Vec<_>>();
+    let w = |name: &str| name.to_string();
+    assert_eq!(sides(stage(&all, &[], &[(2, "claude")], None).unwrap()), [(w("claude"), 700.0, 600.0, 200.0, true), (w("claude"), 1200.0, 300.0, 500.0, false)]);
+    // One of which all is seen is a card, which has sides; of one that goes off the screen only that on it counts.
+    assert_eq!(sides(stage(&all[..1], &[], &[], None).unwrap()), []);
+    assert_eq!(sides(stage(&[window(1, -300.0, 430.0, 600.0, 300.0)], &[], &[], None).unwrap()), [(w("window"), 260.0, 400.0, 300.0, false)]);
+}
+
+#[test]
+fn widgets_on_the_desktop_are_behind_all_windows() {
+    let widget = |id, x, y| Window { widget: true, ..window(id, x, y, 164.0, 164.0) };
+    let s = stage(&[window(1, 340.0, 230.0, 600.0, 400.0), widget(2, 300.0, 300.0), widget(3, 1100.0, 300.0)], &[], &[], None).unwrap();
+    // One hardly looks out from behind the window; the other is as good as any window.
+    assert!(cards(&s).contains(&("window", [1060.0, 270.0, 164.0, 164.0])) && !s.cards.iter().any(|c| c.x == 260.0));
+    // Nobody works on them.
+    assert!(stage(&[widget(3, 1100.0, 300.0)], &[], &[], None).unwrap().marks.is_empty());
 }
 
 #[test]

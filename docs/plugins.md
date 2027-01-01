@@ -119,7 +119,9 @@ already, and is told and says the same, with the screen as its stage:
 - The `cards` are the windows of all apps: one of which all is seen as it is, and each stretch of a
   window's upper and lower edge that is seen, as a card 4 units high. Their `widget` is `window`, but
   `claude` or `codex` for an edge of the app's window in which a session replied last, told before `replied`
-  is. A window that moves is none until it has stayed where it is for a moment.
+  is. Of a window of which not all is seen, `sides` has as much as is seen of its upright edges:
+  `{"widget":"window","x":300,"y":200,"height":180,"right":true}`, `right` if the window is to the right of it.
+  Widgets on the desktop are windows too. A window that moves is none until it has stayed where it is for a moment.
 - What windows show is not known. `marks` is the window in front, if there is room elsewhere, and less of
   it along its lower edge; `texts` is about where the pointer rests: both are better kept clear.
 - Clicks are told if they are on one of its pictures, and none beside them.

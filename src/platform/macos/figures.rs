@@ -128,26 +128,32 @@ impl Drop for Beat {
     }
 }
 
-/// The windows on the screen that are on show now, without those of the desktop.
-const ON_SCREEN: u32 = 1 | 1 << 4;
+/// The windows on the screen that are on show now, those of the desktop too.
+const ON_SCREEN: u32 = 1;
+/// The level of the widgets on the desktop, right above its icons, and how much smaller
+/// one is on each side than its window.
+const WIDGETS: i64 = -2_147_483_601;
+const ROUND: f32 = 8.0;
 /// Windows smaller than this are none to stand on: tool tips and the like.
 const SMALLEST: (f32, f32) = (100.0, 60.0);
 
-/// The ordinary windows of all apps on the screen, the one in front first, in
-/// points from the main screen's top left corner.
+/// The ordinary windows of all apps on the screen, the one in front first, and the widgets on the
+/// desktop, in points from the main screen's top left corner.
 pub fn windows_on_screen() -> Vec<Window> {
     // SAFETY: the array returned is owned by Cf; its items are borrowed from it.
     let Some(all) = Cf::owned(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) }) else { return Vec::new() };
     let window = |w: CFTypeRef| {
         let number = |key| cf::to_i64(cf::get(w, key));
-        if number("kCGWindowLayer")? != 0 || cf::to_f64(cf::get(w, "kCGWindowAlpha")).is_some_and(|a| a < 0.05) {
+        let widget = number("kCGWindowLayer")? == WIDGETS;
+        if (number("kCGWindowLayer")? != 0 && !widget) || cf::to_f64(cf::get(w, "kCGWindowAlpha")).is_some_and(|a| a < 0.05) {
             return None;
         }
         let bounds = cf::get(w, "kCGWindowBounds");
         let side = |key| cf::to_f64(cf::get(bounds, key)).map(|v| v as f32);
         let rect = Rect::new(side("X")?, side("Y")?, side("Width")?, side("Height")?);
+        let rect = if widget { rect.inset(ROUND, ROUND) } else { rect };
         let id = number("kCGWindowNumber")? as u32;
-        (rect.w >= SMALLEST.0 && rect.h >= SMALLEST.1).then_some(Window { id, pid: number("kCGWindowOwnerPID")? as i32, rect })
+        (rect.w >= SMALLEST.0 && rect.h >= SMALLEST.1).then_some(Window { id, pid: number("kCGWindowOwnerPID")? as i32, rect, widget })
     };
     cf::items(all.ptr()).into_iter().filter_map(window).collect()
 }

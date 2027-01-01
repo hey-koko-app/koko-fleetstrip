@@ -249,6 +249,20 @@ pub struct Stage {
     pub marks: Vec<[i32; 4]>,
     /// What there is to sit on between the cards, such as a branch: [x, y, x, y], from the left to the right end.
     pub perches: Vec<[i32; 4]>,
+    /// Upright edges of cards of which not all is seen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sides: Vec<Side>,
+}
+
+/// As much as is seen of an upright edge of a card.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Side {
+    pub widget: String,
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+    /// The card is to the right of it.
+    pub right: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

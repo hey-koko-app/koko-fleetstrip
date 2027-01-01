@@ -12,7 +12,7 @@
 
 use crate::i18n::Lang;
 use crate::platform;
-use crate::plugins::{self, Card, Heard, Host, Stage};
+use crate::plugins::{self, Card, Heard, Host, Side, Stage};
 use crate::render::{self, Laid, Rect};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -50,7 +50,7 @@ const EDGE: f32 = 30.0;
 /// How far the stage goes on below the free part of the screen: on the strip, too, the floor is
 /// so far above the lower edge.
 const BELOW: f32 = 14.0;
-/// The edge of a window to stand on is a card so high; it has to be seen for this long.
+/// The edge of a window to stand on is a card so high; any edge has to be seen for this long.
 const LEDGE: f32 = 4.0;
 const SHORT: f32 = 120.0;
 /// The window in front is kept clear if so much of the floor is beside it, in points.
@@ -84,6 +84,8 @@ pub struct Window {
     /// The app it is of.
     pub pid: i32,
     pub rect: Rect,
+    /// It is a widget on the desktop, behind all others.
+    pub widget: bool,
 }
 
 /// What a plugin shows now.
@@ -319,7 +321,7 @@ impl Scene<'_> {
             return None;
         }
         let all: Vec<Rect> = self.windows.iter().map(|w| self.local(w.rect)).collect();
-        let mut cards = Vec::new();
+        let (mut cards, mut sides) = (Vec::new(), Vec::new());
         for (i, (w, r)) in self.windows.iter().zip(&all).enumerate().filter(|(_, (w, _))| !self.moving.contains(&w.id)) {
             let before = &all[..i];
             // What is seen of the window in the line at `y`, where it is long enough.
@@ -339,18 +341,28 @@ impl Scene<'_> {
             if all_seen && name.is_none() {
                 cards.push(card("window", r.x, r.y, r.w, r.h.min(free.h - r.y)));
             } else {
+                // As much as is seen of its sides, from the right of the one and from the left of the other.
+                for (x, inside, right) in [(r.x, r.x + 1.0, true), (r.max_x(), r.max_x() - 1.0, false)] {
+                    let over = before.iter().filter(|o| o.x <= inside && o.max_x() > inside).map(|o| (o.y, o.max_y()));
+                    let open = if (0.0..free.w).contains(&x) { left_open((r.y.max(0.0), r.max_y().min(free.h)), over) } else { Vec::new() };
+                    let long = open.into_iter().filter(|(from, to)| to - from >= SHORT);
+                    sides.extend(long.map(|(from, to)| Side { widget: name.unwrap_or("window").into(), x, y: from, height: to - from, right }));
+                }
                 cards.extend(upper.into_iter().map(|(from, to)| card(above.unwrap_or("window"), from, r.y, to - from, LEDGE)));
             }
             cards.extend(lower.into_iter().map(|(from, to)| card(below.unwrap_or("window"), from, r.max_y() - LEDGE, to - from, LEDGE)));
         }
         cards.truncate(CARDS);
+        sides.truncate(CARDS);
+        let front = self.windows.iter().zip(&all).find(|(w, _)| !w.widget).map(|(_, r)| r);
         let place = |r: &Rect| [r.x, r.y, r.w, r.h].map(|v| v.round() as i32);
         Some(Stage {
             width: free.w as u32,
             height: (free.h + BELOW) as u32,
             cards,
             texts: self.busy.iter().map(|r| place(&self.local(*r))).collect(),
-            marks: all.first().map(|r| self.kept_clear(r)).unwrap_or_default().iter().map(place).collect(),
+            marks: front.map(|r| self.kept_clear(r)).unwrap_or_default().iter().map(place).collect(),
+            sides,
             ..Default::default()
         })
     }

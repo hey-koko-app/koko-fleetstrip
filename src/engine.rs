@@ -1521,7 +1521,7 @@ impl Worker {
         let (width, height) = board.size();
         let perches = self.season.map(|s| scene::perches(s, (width as f32, height as f32))).unwrap_or_default();
         let perches = perches.into_iter().map(|(a, b)| [a.0, a.1, b.0, b.1].map(|v| v.round() as i32)).collect();
-        Some(Stage { width, height, desktop: self.showing(), cards: self.cards(board), texts, marks, perches })
+        Some(Stage { width, height, desktop: self.showing(), cards: self.cards(board), texts, marks, perches, sides: Vec::new() })
     }
 
     /// The time between pictures while one moves, or None: every `frame_time`

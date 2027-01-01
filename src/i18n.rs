@@ -401,6 +401,8 @@ pub struct Strings {
     pub plugins_none: &'static str,
     pub plugins_open: &'static str,
     pub plugins_note: &'static str,
+    /// The checkbox that has a plugin be on the computer's own screen.
+    pub plugin_roams: &'static str,
     /// Why a plugin does not run: it is made for another FleetStrip, something about it is wrong, or it ended too often.
     pub plugin_other_version: &'static str,
     pub plugin_broken: fn(&str) -> String,
@@ -1073,6 +1075,7 @@ pub static EN: Strings = Strings {
     plugins_none: "No plugins installed",
     plugins_open: "Open Plugins Folder…",
     plugins_note: "To install a plugin, put its folder into the plugins folder: it shows here within a few seconds. A plugin can do whatever you can on this computer, so turn on only those you trust.",
+    plugin_roams: "Roams this computer's screen",
     plugin_other_version: "Needs another version of FleetStrip",
     plugin_broken: |why| format!("Cannot be run: {why}"),
     plugin_ended: "It keeps ending by itself and is left alone. Turn it off and on to try again.",
@@ -1616,6 +1619,7 @@ pub static ZH_HANS: Strings = Strings {
     plugins_none: "还没有安装插件",
     plugins_open: "打开插件文件夹…",
     plugins_note: "要安装插件，把它的文件夹放进插件文件夹，几秒后就会出现在这里。插件能做你在这台电脑上能做的任何事，请只打开信得过的插件。",
+    plugin_roams: "在电脑桌面上活动",
     plugin_other_version: "需要其他版本的 FleetStrip",
     plugin_broken: |why| format!("无法运行：{why}"),
     plugin_ended: "它多次自行退出，已停止尝试。关掉再打开可以重试。",
@@ -2153,6 +2157,7 @@ pub static ZH_HANT: Strings = Strings {
     plugins_none: "尚未安裝外掛",
     plugins_open: "開啟外掛資料夾…",
     plugins_note: "要安裝外掛，把它的資料夾放進外掛資料夾，幾秒後就會出現在這裡。外掛能做你在這台電腦上能做的任何事，請只開啟信得過的外掛。",
+    plugin_roams: "在電腦桌面上活動",
     plugin_other_version: "需要其他版本的 FleetStrip",
     plugin_broken: |why| format!("無法執行：{why}"),
     plugin_ended: "它多次自行結束，已停止嘗試。關閉再開啟可以重試。",

@@ -50,7 +50,7 @@ fn drive(mut running: Running) -> ! {
     running.listen(move |a| {
         let _ = hear.send(a);
     });
-    let mut engine = Engine::start(|_| {}, |_| {}, |_| {});
+    let mut engine = Engine::start(None, |_| {}, |_| {}, |_| {});
     std::thread::spawn(move || {
         signals::wait(&held);
         let _ = asked.send(Asked::Quit);

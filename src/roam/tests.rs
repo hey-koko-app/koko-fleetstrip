@@ -1,0 +1,198 @@
+use super::*;
+
+const AREA: Area = Area { free: Rect::new(40.0, 30.0, 1500.0, 900.0), screen: (1540.0, 1000.0), scale: 2.0 };
+
+fn window(id: u32, x: f32, y: f32, w: f32, h: f32) -> Window {
+    Window { id, pid: id as i32 * 10, rect: Rect::new(x, y, w, h) }
+}
+
+fn stage(windows: &[Window], moving: &[u32], told: &[(u32, &'static str)], busy: Option<Rect>) -> Option<Stage> {
+    Scene { area: AREA, windows, moving: &moving.iter().copied().collect(), told, busy }.stage()
+}
+
+/// The cards, each as its widget and its place.
+fn cards(s: &Stage) -> Vec<(&str, [f32; 4])> {
+    s.cards.iter().map(|c| (c.widget.as_str(), [c.x, c.y, c.width, c.height])).collect()
+}
+
+#[test]
+fn windows_are_cards_as_far_as_they_are_seen() {
+    // One in front, one half behind it, and one of which only the two ends of its upper edge are seen.
+    let all = [window(1, 340.0, 230.0, 600.0, 400.0), window(2, 740.0, 330.0, 500.0, 400.0), window(3, 140.0, 530.0, 1000.0, 400.0)];
+    let s = stage(&all, &[], &[], None).unwrap();
+    assert_eq!((s.width, s.height), (1500, 914));
+    // Places are from the corner of the free part of the screen.
+    assert_eq!(cards(&s), [("window", [300.0, 200.0, 600.0, 400.0]), ("window", [900.0, 300.0, 300.0, 4.0]), ("window", [100.0, 500.0, 200.0, 4.0])]);
+    // While it moves, a window is nothing to stand on, and still hides what is behind it.
+    let s = stage(&all, &[1], &[], None).unwrap();
+    assert_eq!(cards(&s), [("window", [900.0, 300.0, 300.0, 4.0]), ("window", [100.0, 500.0, 200.0, 4.0])]);
+    // That of the app in which a session replied is called after the widget, and always low: nothing stands in it.
+    let s = stage(&all, &[], &[(1, "claude")], None).unwrap();
+    assert_eq!(cards(&s)[0], ("claude", [300.0, 200.0, 600.0, 4.0]));
+}
+
+#[test]
+fn of_a_window_half_off_the_screen_its_edge_on_it_counts() {
+    let s = stage(&[window(1, -300.0, 430.0, 600.0, 900.0), window(2, 1400.0, 430.0, 600.0, 200.0)], &[], &[], None).unwrap();
+    assert_eq!(cards(&s), [("window", [0.0, 400.0, 260.0, 4.0]), ("window", [1360.0, 400.0, 140.0, 4.0])]);
+    // One as large as what is free has no edge with room above it, and one that has the whole screen is alone there.
+    assert!(stage(&[window(1, 40.0, 30.0, 1500.0, 900.0)], &[], &[], None).unwrap().cards.is_empty());
+    assert!(stage(&[window(2, 300.0, 300.0, 300.0, 300.0), window(1, 0.0, 0.0, 1540.0, 1000.0)], &[], &[], None).is_none());
+}
+
+#[test]
+fn what_is_worked_on_is_kept_clear() {
+    let busy = Some(Rect::new(140.0, 130.0, 260.0, 170.0));
+    let s = stage(&[window(1, 340.0, 230.0, 600.0, 700.0), window(2, 140.0, 530.0, 1300.0, 400.0)], &[], &[], busy).unwrap();
+    assert_eq!((s.texts, s.marks), (vec![[100, 100, 260, 170]], vec![[300, 200, 600, 700]]));
+    // Where there is hardly any floor beside it, the window in front is as good as any other.
+    let s = stage(&[window(1, 140.0, 230.0, 1100.0, 700.0)], &[], &[], None).unwrap();
+    assert!(s.texts.is_empty() && s.marks.is_empty());
+}
+
+#[test]
+fn a_stretch_is_left_open_beside_what_is_over_it() {
+    let left = |over: &[(f32, f32)]| left_open((0.0, 10.0), over.iter().copied());
+    assert_eq!(left(&[]), [(0.0, 10.0)]);
+    assert_eq!(left(&[(2.0, 3.0), (6.0, 20.0)]), [(0.0, 2.0), (3.0, 6.0)]);
+    assert_eq!(left(&[(-5.0, 4.0), (3.0, 10.0)]), []);
+    assert_eq!(left(&[(20.0, 30.0)]), [(0.0, 10.0)]);
+}
+
+#[test]
+fn a_figures_room_grows_and_stays() {
+    let usual = wider(None, &Rect::new(-40.0, -80.0, 80.0, 85.0));
+    assert_eq!(usual, Rect::new(-80.0, -120.0, 160.0, 160.0));
+    assert_eq!(wider(Some(usual), &Rect::new(-80.0, -100.0, 90.0, 100.0)), usual);
+    assert_eq!(wider(Some(usual), &Rect::new(-90.0, -100.0, 90.0, 100.0)), Rect::new(-120.0, -120.0, 200.0, 160.0));
+}
+
+/// With a plugin that is a shell script.
+#[cfg(unix)]
+mod running {
+    use super::*;
+    use crate::plugins::Step;
+    use std::sync::{Arc, Mutex};
+
+    /// A screen made up, as it is now.
+    #[derive(Clone, Default)]
+    struct Seen(Arc<Mutex<(Vec<Window>, (f32, f32), bool)>>);
+
+    impl Eyes for Seen {
+        fn windows(&self) -> Vec<Window> {
+            self.0.lock().unwrap().0.clone()
+        }
+        fn pointer(&self) -> (f32, f32) {
+            self.0.lock().unwrap().1
+        }
+        fn away(&self) -> bool {
+            self.0.lock().unwrap().2
+        }
+        fn line(&self, pid: i32) -> Vec<i32> {
+            vec![pid, pid / 10, 10]
+        }
+    }
+
+    /// A plugin of a white square, 20 units wide and high, that it puts by the middle of its lower edge.
+    fn square() -> crate::render::Sprite {
+        let mut p = tiny_skia::Pixmap::new(40, 40).unwrap();
+        p.fill(tiny_skia::Color::WHITE);
+        crate::render::Sprite::from_png(&p.encode_png().unwrap(), 20.0, (10.0, 20.0)).unwrap()
+    }
+
+    /// The plugin writes down what it is told; what it says is said for it.
+    #[test]
+    fn a_figure_goes_where_its_plugin_says() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fleetstrip-roam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fish")).unwrap();
+        std::fs::write(dir.join("fish/plugin.json"), r#"{"id":"fish","name":"Fish","api":1,"program":"fish","screen":true,"hears":["replies","clicks"]}"#).unwrap();
+        std::fs::write(dir.join("fish/fish"), "#!/bin/sh\ncat > heard\n").unwrap();
+        std::fs::set_permissions(dir.join("fish/fish"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        std::fs::create_dir_all(dir.join("crab")).unwrap();
+        std::fs::write(dir.join("crab/plugin.json"), r#"{"id":"crab","name":"Crab","api":1,"program":"fish"}"#).unwrap();
+        std::fs::copy(dir.join("fish/fish"), dir.join("crab/fish")).unwrap();
+
+        let (seen, events) = (Seen::default(), Arc::new(Mutex::new(Vec::new())));
+        seen.0.lock().unwrap().0 = vec![window(1, 340.0, 230.0, 600.0, 400.0)];
+        let say = events.clone();
+        let host = Host::for_screen(Some(dir.clone()), |_, _| {});
+        let mut w = Worker::new(host, Box::new(seen.clone()), Box::new(move |e| say.lock().unwrap().push(e)));
+        let taken = || std::mem::take(&mut *events.lock().unwrap());
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        // Nothing to do while nothing is turned on.
+        assert!(w.wakes(t0).is_none());
+        // One that is not made for the screen does not run there, whatever the settings say.
+        w.hear(Told::On(vec!["crab".into(), "fish".into()], Lang::En), t0);
+        w.turn(t0);
+        assert!(matches!(taken()[..], [Event::Area]) && w.wakes(t0).is_some_and(|t| t <= at(200)));
+        w.hear(Told::Area(Some(AREA)), at(1));
+        let run = 1;
+        w.hear(Told::Heard(run, Heard::Picture("a".into(), square())), at(2));
+        let show = |x: f32, y: f32| vec![serde_json::from_value(serde_json::json!({ "picture": "a", "x": x, "y": y })).unwrap()];
+        let step = |at: u64, x: f32, y: f32| Step::new(at, show(x, y));
+        w.hear(Told::Heard(run, Heard::Play(vec![step(0, 100.0, 200.0), step(1000, 110.0, 200.0), step(1040, 114.0, 200.0)], at(10))), at(10));
+        w.turn(at(20));
+        let Some(Event::Figure(f)) = taken().pop() else { panic!() };
+        let p = f.picture.unwrap();
+        // Two pixels a point, and a pixel more on each side; its foot is at its place on the screen.
+        assert_eq!((f.at, f.solid, p.width, p.height, p.rect), ((140.0, 230.0), false, 42, 42, Rect::new(-10.5, -20.5, 21.0, 21.0)));
+        // Nothing new, nothing said; then it moves on, with the same picture, also between two steps.
+        w.turn(at(40));
+        assert!(taken().is_empty());
+        w.turn(at(1030));
+        w.turn(at(1060));
+        let moved: Vec<(f32, bool)> = taken().into_iter().filter_map(|e| if let Event::Figure(f) = e { Some((f.at.0, f.picture.is_none())) } else { None }).collect();
+        assert_eq!(moved, [(152.0, true), (154.0, true)]);
+        // With the pointer on it, clicks are for it.
+        seen.0.lock().unwrap().1 = (154.0, 225.0);
+        w.turn(at(1100));
+        assert!(matches!(&taken()[..], [Event::Figure(f)] if f.solid && f.picture.is_none()));
+        w.hear(Told::Unread(2), at(1110));
+        w.hear(Told::Clicked((154.0, 225.0)), at(1110));
+        w.hear(Told::Heard(run, Heard::OpenReply), at(1120));
+        w.hear(Told::Heard(run, Heard::OpenReply), at(1130));
+        assert!(matches!(taken()[..], [Event::OpenReply]));
+        // Resting there is no work.
+        w.turn(at(5000));
+        assert!(w.busy.is_none());
+        // A session of the app whose window this is replied. Then the window goes elsewhere.
+        w.hear(Told::Replied(vec![77], Vec::new()), at(5010));
+        seen.0.lock().unwrap().0 = vec![window(1, 440.0, 230.0, 600.0, 400.0)];
+        seen.0.lock().unwrap().1 = (900.0, 800.0);
+        w.turn(at(5300));
+        w.turn(at(5600));
+        w.turn(at(6000));
+        // The pointer rests somewhere for a while.
+        w.turn(at(7000));
+        assert_eq!(w.busy, Some(Rect::new(770.0, 715.0, 260.0, 170.0)));
+        // Nobody is there.
+        taken();
+        seen.0.lock().unwrap().2 = true;
+        w.turn(at(8000));
+        assert!(matches!(taken()[..], [Event::Gone(1)]));
+        let wanted = [
+            "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0}],"texts":[],"marks":[[300,200,600,400]],"perches":[]}"#,
+            r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
+            r#""cards":[]"#, r#""widget":"claude","x":400.0"#, r#""texts":[[730,685,260,170]]"#, r#"{"type":"away"}"#,
+        ];
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let heard = std::fs::read_to_string(dir.join("fish/heard")).unwrap_or_default();
+            let lines: Vec<&str> = heard.lines().collect();
+            if lines.len() == wanted.len() && lines.iter().zip(&wanted).all(|(l, w)| l.contains(w)) {
+                break;
+            }
+            assert!(Instant::now() < end, "{heard}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Turned off, it is let go, and there is nothing to do any more.
+        w.hear(Told::On(Vec::new(), Lang::En), at(9000));
+        w.turn(at(9000));
+        assert!(!w.host.any() && w.wakes(at(9000)).is_none() && !dir.join("crab/heard").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -712,9 +712,10 @@ fn column(mtm: MainThreadMarker, views: &[&NSView], spacing: f64) -> Retained<NS
 }
 
 /// What the tab about plugins shows: a list of them, each with its checkbox of
-/// `toggles`, its version, and under that what it is and why it does not run;
+/// `toggles`, its version, and under that what it is, the checkbox that has it on the
+/// computer's screen if it can be there, and why it does not run;
 /// then the button `open`, and how one is installed. As wide as the other tabs' forms.
-fn plugins_column(mtm: MainThreadMarker, t: &Strings, plugins: &[Offered], toggles: &[Retained<NSButton>], open: &NSButton) -> Retained<NSStackView> {
+fn plugins_column(mtm: MainThreadMarker, t: &Strings, plugins: &[Offered], toggles: &[(Retained<NSButton>, Option<Retained<NSButton>>)], open: &NSButton) -> Retained<NSStackView> {
     let width = LABELS + GAP + CONTROLS;
     // Beside the scroller, too.
     let inside = width - 2.0 * PLUGIN_INSET - 2.0 * LIST_INSET;
@@ -723,7 +724,7 @@ fn plugins_column(mtm: MainThreadMarker, t: &Strings, plugins: &[Offered], toggl
         note.setPreferredMaxLayoutWidth(wide);
         note
     };
-    let rows: Vec<Retained<NSStackView>> = plugins.iter().zip(toggles).map(|(p, toggle)| {
+    let rows: Vec<Retained<NSStackView>> = plugins.iter().zip(toggles).map(|(p, (toggle, roams))| {
         let version = note(&p.version, inside);
         let title = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&**toggle as &NSView, &version]), mtm);
         title.setAlignment(NSLayoutAttribute::FirstBaseline);
@@ -735,8 +736,10 @@ fn plugins_column(mtm: MainThreadMarker, t: &Strings, plugins: &[Offered], toggl
             trouble.setTextColor(Some(&NSColor::systemOrangeColor()));
             trouble
         });
-        let under: Vec<_> = about.iter().chain(&trouble).map(|text| {
-            let line = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&**text as &NSView]), mtm);
+        let texts = |of: &'_ Option<Retained<NSTextField>>| of.as_ref().map(|t| Retained::into_super(Retained::into_super(t.clone())));
+        let roams = roams.as_ref().map(|b| Retained::into_super(Retained::into_super(b.clone())));
+        let under: Vec<_> = [texts(&about), roams, texts(&trouble)].into_iter().flatten().map(|view: Retained<NSView>| {
+            let line = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&*view]), mtm);
             line.setEdgeInsets(NSEdgeInsets { top: 0.0, left: PLUGIN_TEXT, bottom: 0.0, right: 0.0 });
             line
         }).collect();
@@ -776,8 +779,8 @@ struct Contents {
     /// The font for the language's own script.
     own: Choice<Option<String>>,
     login: Retained<NSButton>,
-    /// A checkbox for each of the plugins there were when this was made.
-    plugins: Vec<Retained<NSButton>>,
+    /// A checkbox for each of the plugins there were when this was made, and another for the computer's screen.
+    plugins: Vec<(Retained<NSButton>, Option<Retained<NSButton>>)>,
     plugins_made: Vec<Offered>,
     panels: Choice<String>,
     /// The panels `panels` offers, by ID and name.
@@ -900,7 +903,9 @@ impl Contents {
         let mut plugins = Vec::new();
         for p in &s.plugins {
             let id = p.id.clone();
-            plugins.push(make.toggle(&p.title(), move |on| Change::Plugin(id.clone(), on)));
+            let toggle = make.toggle(&p.title(), move |on| Change::Plugin(id.clone(), on));
+            let id = p.id.clone();
+            plugins.push((toggle, p.screen.map(|_| make.toggle(t.plugin_roams, move |on| Change::Roaming(id.clone(), on)))));
         }
         let plugins_column = plugins_column(mtm, t, &s.plugins, &plugins, &make.button(t.plugins_open, Change::PluginsFolder));
 
@@ -995,8 +1000,11 @@ impl Contents {
         }
         self.claude.show(s.claude);
         self.codex.show(s.codex);
-        for (toggle, p) in self.plugins.iter().zip(&s.plugins) {
+        for ((toggle, roams), p) in self.plugins.iter().zip(&s.plugins) {
             check(toggle, p.on);
+            if let (Some(roams), Some(on)) = (roams, p.screen) {
+                check(roams, on);
+            }
         }
     }
 }

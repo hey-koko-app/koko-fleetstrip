@@ -61,6 +61,64 @@ impl Sprite {
         let fits = self.sizes.iter().rev().find(|p| per_unit(p) >= scale * 0.99).unwrap_or(&self.sizes[0]);
         (fits, per_unit(fits))
     }
+
+    /// The copy to draw at `scale`, and how: its foot at `place`, in pixels, turned round and `tall` as `Canvas::put_sprite` has it.
+    fn placed(&self, place: (f32, f32), flip: bool, tall: f32, scale: f32) -> (&Pixmap, Transform) {
+        let (picture, per_unit) = self.size_for(scale);
+        let k = scale / per_unit;
+        let (across, down) = (if flip { -k } else { k }, k * tall);
+        (picture, Transform::from_row(across, 0.0, 0.0, down, place.0 - self.foot.0 * per_unit * across, place.1 - self.foot.1 * per_unit * down))
+    }
+}
+
+/// A sprite where it is to be, for `figure`.
+pub struct Laid<'a> {
+    pub sprite: &'a Sprite,
+    /// What its plugin calls it.
+    pub name: &'a str,
+    /// Where its foot is.
+    pub at: (f32, f32),
+    pub flip: bool,
+    pub tall: f32,
+    /// The cards it is behind.
+    pub behind: Vec<Rect>,
+}
+
+/// Sprites laid over nothing, one over the other, `scale` pixels to a unit, with nothing of them
+/// where the cards are that they are behind: the picture, and where its top left corner is, in
+/// pixels from the point `from`. None if there is nothing to see.
+pub fn figure(all: &[Laid], from: (f32, f32), scale: f32) -> Option<(Pixmap, (i32, i32))> {
+    let fits = |l: &&Laid| [l.at.0, l.at.1, l.tall].iter().all(|v| v.is_finite()) && (0.1..=10.0).contains(&l.tall);
+    let all: Vec<&Laid> = all.iter().filter(fits).collect();
+    let near = |l: &Laid| (l.at.0 - from.0, l.at.1 - from.1);
+    let areas = all.iter().map(|l| l.sprite.area(near(l), l.flip, l.tall));
+    let edges = areas.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |e, r| (e.0.min(r.x), e.1.min(r.y), e.2.max(r.max_x()), e.3.max(r.max_y())));
+    let (left, top) = ((edges.0 * scale).floor() - 1.0, (edges.1 * scale).floor() - 1.0);
+    let (width, height) = ((edges.2 * scale).ceil() + 1.0 - left, (edges.3 * scale).ceil() + 1.0 - top);
+    let side = 1.0..=2.0 * LARGEST as f32;
+    if all.is_empty() || !side.contains(&width) || !side.contains(&height) {
+        return None;
+    }
+    let mut picture = Pixmap::new(width as u32, height as u32)?;
+    let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
+    for l in all {
+        let (x, y) = near(l);
+        let (sprite, place) = l.sprite.placed((x * scale - left, y * scale - top), l.flip, l.tall, scale);
+        if l.behind.is_empty() {
+            picture.draw_pixmap(0, 0, sprite.as_ref(), &paint, place, None);
+            continue;
+        }
+        let mut one = Pixmap::new(width as u32, height as u32)?;
+        one.draw_pixmap(0, 0, sprite.as_ref(), &paint, place, None);
+        for (i, pixel) in one.data_mut().chunks_exact_mut(4).enumerate() {
+            let (px, py) = (i % width as usize, i / width as usize);
+            let middle = (from.0 + (left + px as f32 + 0.5) / scale, from.1 + (top + py as f32 + 0.5) / scale);
+            let open = 1.0 - l.behind.iter().map(|r| covered(r, middle, scale)).fold(0.0, f32::max);
+            pixel.iter_mut().for_each(|c| *c = (*c as f32 * open + 0.5) as u8);
+        }
+        picture.draw_pixmap(0, 0, one.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    }
+    Some((picture, (left as i32, top as i32)))
 }
 
 /// Half as large, each pixel the average of four.
@@ -154,10 +212,8 @@ impl Canvas {
         if ![x, y, tall].iter().all(|v| v.is_finite()) || !(0.1..=10.0).contains(&tall) {
             return;
         }
-        let (picture, per_unit) = s.size_for(self.scale);
-        let k = self.scale / per_unit;
-        let (across, down) = (if flip { -k } else { k }, k * tall);
-        let (dx, dy) = (x * self.scale - s.foot.0 * per_unit * across, y * self.scale - s.foot.1 * per_unit * down);
+        let (picture, place) = s.placed((x * self.scale, y * self.scale), flip, tall, self.scale);
+        let (across, down, dx, dy) = (place.sx, place.sy, place.tx, place.ty);
         let far = dx + picture.width() as f32 * across;
         let (w, h) = (self.pixmap.width() as f32, self.pixmap.height() as f32);
         // What is blurred reaches a little further.
@@ -174,7 +230,6 @@ impl Canvas {
             // The cards are on their way, and it would be behind nothing.
             return;
         }
-        let place = Transform::from_row(across, 0.0, 0.0, down, dx, dy);
         let (left, top, width) = (left as usize, top as usize, (right - left) as usize);
         let row = self.pixmap.width() as usize * 4;
         let lines = self.pixmap.data().chunks_exact(row).skip(top).take(bottom as usize - top);
@@ -325,6 +380,30 @@ mod tests {
             c.lift_sprites();
             assert!(c.pixmap.data() == before.data(), "at {scale}");
         }
+    }
+
+    #[test]
+    fn a_figure_is_what_sprites_show_by_themselves() {
+        let flag = flag();
+        let laid = |at, flip, tall, behind: &[Rect]| Laid { sprite: &flag, name: "flag", at, flip, tall, behind: behind.to_vec() };
+        for scale in [1.0, 2.0] {
+            // The colour at a point, in units, of a figure drawn about (500, 300).
+            let at = |all: &[Laid], x: f32, y: f32| {
+                let (p, (left, top)) = figure(all, (500.0, 300.0), scale).unwrap();
+                let px = p.pixel((((x - 500.0) * scale) as i32 - left) as u32, (((y - 300.0) * scale) as i32 - top) as u32).unwrap();
+                [px.red(), px.blue(), px.alpha()]
+            };
+            let one = [laid((500.0, 300.0), false, 1.0, &[])];
+            assert_eq!([at(&one, 495.0, 295.0), at(&one, 505.0, 295.0)], [[255, 0, 255], [0, 255, 255]], "at {scale}");
+            // Another before it, turned round and higher.
+            let two = [laid((500.0, 300.0), false, 1.0, &[]), laid((504.0, 300.0), true, 2.0, &[])];
+            assert_eq!([at(&two, 492.0, 295.0), at(&two, 497.0, 285.0), at(&two, 510.0, 285.0), at(&two, 492.0, 285.0)], [[255, 0, 255], [0, 255, 255], [255, 0, 255], [0, 0, 0]]);
+            // Nothing of it where a card is that it is behind.
+            let half = [laid((500.0, 300.0), false, 1.0, &[Rect::new(500.0, 200.0, 90.0, 200.0)])];
+            assert_eq!([at(&half, 495.0, 295.0), at(&half, 505.0, 295.0)], [[255, 0, 255], [0, 0, 0]]);
+        }
+        assert!(figure(&[], (0.0, 0.0), 1.0).is_none() && figure(&[laid((f32::NAN, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());
+        assert!(figure(&[laid((0.0, 0.0), false, 1.0, &[]), laid((1e9, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());
     }
 
     #[test]

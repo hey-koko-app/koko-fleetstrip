@@ -10,7 +10,7 @@ use crate::layout::Fit;
 use crate::theme::{DARK, Rgba, Theme};
 use crate::metrics::History;
 use backdrop::{Backdrop, GLASS};
-pub use sprites::Sprite;
+pub use sprites::{Laid, Sprite, figure};
 use sprites::Under;
 pub use text::Weight;
 use text::Fonts;

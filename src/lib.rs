@@ -29,6 +29,7 @@ pub mod panel;
 pub mod platform;
 pub mod plugins;
 pub mod render;
+pub mod roam;
 pub mod screens;
 pub mod seasons;
 pub mod settings_window;

@@ -1,7 +1,8 @@
 # Plugins
 
 A plugin is a program of its own that shows something over the cards, on the panel
-and on the floating window while that shows the same picture. FleetStrip comes with none.
+and on the floating window while that shows the same picture. On a Mac it may also roam
+the computer's own screen. FleetStrip comes with none.
 
 ## Installing one
 
@@ -18,6 +19,9 @@ Within a few seconds the plugin is listed there, with its `id`, its version and 
 Every plugin starts turned off: its checkbox turns it on. Those turned on are listed
 in the settings file, as `plugins = ["my-plugin"]`. To remove a plugin, turn it off
 and delete its folder.
+
+One that can be on the computer's own screen has a second checkbox for that, on a Mac, and is
+listed as `roaming = ["my-plugin"]` then. It may be on either, or on both.
 
 One that cannot be run is listed too, with the reason: it was made for another version
 of FleetStrip, something in its folder is wrong, or it ended by itself again and again.
@@ -40,6 +44,7 @@ plugins/my-plugin/
 | `version` | Which version of the plugin it is, a text of its own such as `"1.0"`, shown beside its name; may be left out. |
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
+| `screen` | `true` if it may be on the computer's own screen too; see below. May be left out. |
 | `hears` | What it wants to hear of: `["replies", "clicks", "others"]`, some of them or none; may be left out. |
 
 FleetStrip starts the program in its folder and lets it go by closing its standard
@@ -102,3 +107,23 @@ So a whole movement is said at once, ahead of time, and nothing while it rests. 
 sends as many pictures as the panel takes and shows in each what is due then. While something moves,
 colour is sent at half resolution, as it is while a video plays: no panel known takes 24 pictures a
 second in full.
+
+### On the computer's screen
+
+A plugin turned on for the screen is started for that by itself, also if it runs for the strip
+already, and is told and says the same, with the screen as its stage:
+
+- The stage is what the menu bar and the Dock leave free of the main screen, in points, and 14
+  units more below that: so what stands 14 units above the lower edge, as on the strip between
+  cards, stands at the bottom of the screen.
+- The `cards` are the windows of all apps: one of which all is seen as it is, and of any other each
+  stretch of its upper edge that is seen, as a card 4 units high. Their `widget` is `window`, but
+  `claude` or `codex` for that of the app in which a session replied last, told before `replied` is. A
+  window that moves is none until it has stayed where it is for a moment.
+- What windows show is not known. `marks` is the window in front, if there is room beside it, and
+  `texts` is about where the pointer rests: both are better kept clear.
+- Clicks are told if they are on one of its pictures, and none beside them.
+- While an app has the whole screen, as while that is locked, it is told `away`.
+
+Its pictures are above all ordinary windows. What is `behind` a card is not seen there. As screens
+show more than 24 pictures a second, what moves is also shown on its way from one step to the next.

@@ -401,6 +401,7 @@ pub static KO: Strings = Strings {
     plugins_none: "설치된 플러그인이 없습니다",
     plugins_open: "플러그인 폴더 열기…",
     plugins_note: "플러그인을 설치하려면 그 폴더를 플러그인 폴더에 넣으세요. 몇 초 안에 여기에 표시됩니다. 플러그인은 이 컴퓨터에서 사용자와 같은 권한으로 실행되므로 신뢰하는 것만 켜세요.",
+    plugin_roams: "이 컴퓨터 화면에서 돌아다니기",
     plugin_other_version: "다른 버전의 FleetStrip이 필요합니다",
     plugin_broken: |why| format!("실행할 수 없음: {why}"),
     plugin_ended: "여러 번 스스로 종료되어 중지했습니다. 껐다가 켜면 다시 시도합니다.",

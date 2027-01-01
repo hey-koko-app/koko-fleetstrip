@@ -10,3 +10,37 @@ pub fn keep_awake() -> Option<Box<dyn std::any::Any>> {
 
 /// A screen saver is asked after when it matters (`screen_saver`).
 pub fn watch_screen_saver() {}
+
+/// Whether plugins may roam the computer's own screen: so far only on a Mac.
+pub fn roams() -> bool {
+    false
+}
+
+pub fn windows_on_screen() -> Vec<crate::roam::Window> {
+    Vec::new()
+}
+
+pub fn pointer() -> (f32, f32) {
+    (0.0, 0.0)
+}
+
+pub fn line_of(_pid: i32) -> Vec<i32> {
+    Vec::new()
+}
+
+/// What roams the screen: nothing.
+pub struct Figures;
+
+impl Figures {
+    pub fn new(_on_click: impl Fn((f32, f32)) + 'static) -> Self {
+        Self
+    }
+
+    pub fn area(&self) -> Option<crate::roam::Area> {
+        None
+    }
+
+    pub fn show(&mut self, _figure: crate::roam::Figure) {}
+
+    pub fn remove(&mut self, _id: u64) {}
+}

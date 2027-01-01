@@ -21,6 +21,7 @@ use crate::panel::{self, Found, MAX_JPEG, Panel, PanelError};
 use crate::platform;
 use crate::plugins::{self, Heard, Offered, Stage};
 use crate::render::Canvas;
+use crate::roam::Roam;
 use crate::screens::{self, EditView};
 use crate::seasons::{Season, scatter, scene};
 use crate::theme::{Mode, Theme};
@@ -168,8 +169,12 @@ enum Command {
     DeleteDesktop(usize),
     /// Turns the plugin of this ID on or off.
     Plugin(String, bool),
+    /// Has the plugin of this ID roam the computer's screen, or not.
+    Roaming(String, bool),
     /// What a plugin said, by the number of its run.
     Heard(u64, Heard),
+    /// Opens the session that replied last, which a plugin on the computer's screen was clicked for.
+    OpenReply,
     Stop,
 }
 
@@ -181,7 +186,9 @@ pub struct Engine {
 impl Engine {
     /// `on_status` hears what the menu and the settings window show; `on_frame` gets the floating
     /// window's pictures; `on_reply` hears of Claude Code sessions and Codex threads that replied.
+    /// `roam` is told which plugins roam the computer's screen, where there is one, and of replies.
     pub fn start(
+        roam: Option<Roam>,
         on_status: impl Fn(Status) + Send + 'static,
         on_frame: impl Fn(Frame) + Send + 'static,
         on_reply: impl Fn(Replies) + Send + 'static,
@@ -192,7 +199,7 @@ impl Engine {
             .name("engine".into())
             .spawn(move || {
                 let plugins = plugins::Host::new(plugins::folder(), move |run, what| drop(say.send(Command::Heard(run, what))));
-                let mut w = Worker::new(Box::new(on_frame), Box::new(on_reply), plugins);
+                let mut w = Worker::new(Box::new(on_frame), Box::new(on_reply), plugins, roam);
                 let mut last: Option<Status> = None;
                 let mut report = |w: &Worker| {
                     let s = w.status();
@@ -324,6 +331,16 @@ impl Engine {
                                 });
                                 true
                             }
+                            Ok(Command::Roaming(id, on)) => {
+                                w.change(|s| {
+                                    s.roaming.retain(|p| *p != id);
+                                    if on {
+                                        s.roaming.push(id);
+                                    }
+                                });
+                                false
+                            }
+                            Ok(Command::OpenReply) => w.open_reply(),
                             Ok(Command::Heard(run, Heard::OpenReply)) => w.plugins.may_open(run) && w.open_reply(),
                             Ok(Command::Heard(run, what)) => {
                                 // Shown with the picture due next, which is now if it has something to show at once.
@@ -477,6 +494,16 @@ impl Engine {
     /// Turns the plugin of this ID on or off.
     pub fn set_plugin(&self, id: String, on: bool) {
         let _ = self.tx.send(Command::Plugin(id, on));
+    }
+
+    /// Has the plugin of this ID roam the computer's screen, or not.
+    pub fn set_roaming(&self, id: String, on: bool) {
+        let _ = self.tx.send(Command::Roaming(id, on));
+    }
+
+    /// Opens the session that replied last of those not looked at yet.
+    pub fn open_reply(&self) {
+        let _ = self.tx.send(Command::OpenReply);
     }
 
     /// Keeps the desktops as edited, with the one at `current` chosen.
@@ -687,6 +714,10 @@ struct Worker {
     scattered: Vec<Scattered>,
     clicks: u32,
     plugins: plugins::Host,
+    /// The plugins on the computer's screen.
+    roam: Option<Roam>,
+    /// Whether any plugin wants to hear of replies, so sessions are read for it.
+    plugins_listen: bool,
     /// When a picture with what plugins show was last drawn, and whether its colour was at half resolution for their sake.
     plugins_drawn: Instant,
     softened: bool,
@@ -696,6 +727,8 @@ struct Worker {
     told: Instant,
     /// The sessions they were told had replied, the last ones last, by their IDs, and whether they are Codex's.
     told_of: Vec<(String, bool)>,
+    /// How many those on the computer's screen were told there are of them.
+    unread: usize,
     ticks: u64,
     /// For checking: every picture sent is also written to this file.
     dump: Option<std::path::PathBuf>,
@@ -703,7 +736,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(on_frame: Box<dyn Fn(Frame) + Send>, on_reply: Box<dyn Fn(Replies) + Send>, plugins: plugins::Host) -> Self {
+    fn new(on_frame: Box<dyn Fn(Frame) + Send>, on_reply: Box<dyn Fn(Replies) + Send>, plugins: plugins::Host, roam: Option<Roam>) -> Self {
         let store = Store::open();
         let machines = ssh::Client::new();
         machines.set(&store.current.machines);
@@ -785,11 +818,14 @@ impl Worker {
             scattered: Vec::new(),
             clicks: 0,
             plugins,
+            roam,
+            plugins_listen: false,
             plugins_drawn: Instant::now(),
             softened: false,
             quality: 0,
             told: Instant::now(),
             told_of: Vec::new(),
+            unread: 0,
             ticks: 0,
             dump: std::env::var_os("FLEETSTRIP_DUMP").map(Into::into),
             timing: std::env::var_os("FLEETSTRIP_TIMING").is_some(),
@@ -991,7 +1027,7 @@ impl Worker {
         let widgets: Vec<Widget> = self.shown_widgets.iter().cloned().chain(lingering).collect();
         let (mut cities, mut symbols, mut places, mut airs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (c, x) = (self.store.current.claude, self.store.current.codex);
-        let told = self.plugins.hears_replies();
+        let told = self.plugins_listen;
         self.claude_wanted = c.notify || c.sound || told;
         self.codex_wanted = x.notify || x.sound || told;
         (self.usage_wanted, self.codex_usage_wanted) = (false, false);
@@ -1124,9 +1160,13 @@ impl Worker {
 
     /// Sees which plugins are installed and turned on, and has these run.
     fn look_at_plugins(&mut self) {
-        let heard = self.plugins.hears_replies();
-        self.repaint |= self.plugins.look(&self.store.current.plugins, self.lang);
-        if self.plugins.hears_replies() != heard {
+        let s = &self.store.current;
+        self.repaint |= self.plugins.look(&s.plugins, self.lang);
+        if let Some(roam) = &self.roam {
+            roam.set(&s.roaming, self.lang);
+        }
+        let listen = self.plugins.hears_replies() || (self.roam.is_some() && !s.roaming.is_empty());
+        if std::mem::replace(&mut self.plugins_listen, listen) != listen {
             self.want_feeds();
         }
     }
@@ -1200,7 +1240,7 @@ impl Worker {
             rotating: self.desktops.iter().map(|d| d.rotate).collect(),
             builtin: self.desktops.iter().map(|d| d.builtin).collect(),
             codex: s.codex,
-            plugins: self.plugins.offered(&s.plugins, self.lang),
+            plugins: self.plugins.offered(&s.plugins, &s.roaming, self.lang),
         }
     }
 
@@ -1263,10 +1303,13 @@ impl Worker {
         self.air_now = self.air.book();
         self.quotes_now = self.stocks.book();
         let mut new = (0, 0);
+        // The processes of those that replied.
+        let (mut claude, mut codex) = (Vec::new(), Vec::new());
         if self.claude_wanted {
             self.claude.leave_out(self.usage.own_pid());
             let replied = self.claude.poll();
             new.0 = replied.len();
+            claude.extend(replied.iter().map(|s| s.pid));
             self.told_of.extend(replied.iter().map(|s| (s.id.clone(), false)));
             let c = self.store.current.claude;
             if !replied.is_empty() && (c.notify || c.sound) {
@@ -1276,6 +1319,7 @@ impl Worker {
         if self.codex_wanted {
             let replied = self.codex.poll();
             new.1 = replied.len();
+            codex.extend(replied.iter().map(|s| s.pid));
             self.told_of.extend(replied.iter().map(|s| (s.id.clone(), true)));
             let c = self.store.current.codex;
             if !replied.is_empty() && (c.notify || c.sound) {
@@ -1284,10 +1328,14 @@ impl Worker {
         }
         if new != (0, 0) {
             self.plugins.replied(new.0, new.1);
+            if let Some(roam) = &self.roam {
+                roam.replied(claude, codex);
+            }
         }
         // Those looked at, or no longer new, are done with.
         let sessions = [self.claude.sessions(), self.codex.sessions()];
         self.told_of.retain(|(id, codex)| sessions[*codex as usize].iter().any(|s| s.id == *id && s.state == claude::State::Replied));
+        self.note_unread();
         let codex_working = self.codex.sessions().iter().any(|s| s.state == claude::State::Working);
         self.codex_usage.tick(self.codex_usage_wanted, codex_working);
         self.codex_tokens_now = self.codex_tokens.stats();
@@ -1788,9 +1836,19 @@ impl Worker {
         true
     }
 
+    /// Tells the plugins on the computer's screen how many replies were not looked at yet.
+    fn note_unread(&mut self) {
+        if std::mem::replace(&mut self.unread, self.told_of.len()) != self.told_of.len() {
+            if let Some(roam) = &self.roam {
+                roam.set_unread(self.unread);
+            }
+        }
+    }
+
     /// Brings the app a session runs in to the front; its reply counts as seen.
     fn go_to(&mut self, session: &Session, of_codex: bool) {
         self.told_of.retain(|told| *told != (session.id.clone(), of_codex));
+        self.note_unread();
         if of_codex {
             self.codex.dismiss(&session.id);
             codex::bring_forward(session);

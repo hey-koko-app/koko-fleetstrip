@@ -26,6 +26,8 @@ pub enum Change {
     StartAtLogin(bool),
     /// Turns the plugin of this ID on or off.
     Plugin(String, bool),
+    /// Has the plugin of this ID roam the computer's screen, or not.
+    Roaming(String, bool),
     /// Opens the folder plugins are put into.
     PluginsFolder,
     /// Opens the settings file.
@@ -214,7 +216,7 @@ pub fn backgrounds(t: &Strings) -> Vec<(Background, String)> {
 
 /// Whether the window made for the plugins `made` can show those there are `now`: the same ones, on or off.
 pub fn same_plugins(made: &[Offered], now: &[Offered]) -> bool {
-    let all = |o: &[Offered]| o.iter().map(|p| Offered { on: false, ..p.clone() }).collect::<Vec<_>>();
+    let all = |o: &[Offered]| o.iter().map(|p| Offered { on: false, screen: p.screen.map(|_| false), ..p.clone() }).collect::<Vec<_>>();
     all(made) == all(now)
 }
 
@@ -311,7 +313,7 @@ pub fn status() -> crate::engine::Status {
         builtin: vec![true, true, false],
         codex: Default::default(),
         plugins: vec![
-            Offered { id: "fish".into(), name: "小鱼".into(), description: "住在屏幕上".into(), version: "1.2".into(), on: true, trouble: None },
+            Offered { id: "fish".into(), name: "小鱼".into(), description: "住在屏幕上".into(), version: "1.2".into(), on: true, screen: None, trouble: None },
             Offered { id: "crab".into(), name: "螃蟹".into(), trouble: Some("需要别的版本".into()), ..Default::default() },
         ],
     }

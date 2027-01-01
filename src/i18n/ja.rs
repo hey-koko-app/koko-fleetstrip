@@ -407,6 +407,7 @@ pub static JA: Strings = Strings {
     plugins_none: "プラグインはインストールされていません",
     plugins_open: "プラグインフォルダを開く…",
     plugins_note: "プラグインを追加するには、そのフォルダをプラグインフォルダに入れてください。数秒でここに表示されます。プラグインはこのコンピュータであなたと同じことができるため、信頼できるものだけをオンにしてください。",
+    plugin_roams: "このコンピュータの画面を動き回る",
     plugin_other_version: "別のバージョンの FleetStrip が必要です",
     plugin_broken: |why| format!("実行できません：{why}"),
     plugin_ended: "何度も自動的に終了したため、停止しています。オフにしてからオンにすると、もう一度試します。",

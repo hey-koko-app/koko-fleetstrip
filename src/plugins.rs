@@ -7,12 +7,15 @@
 //! are where, and when, some time ahead. So nothing is said for each picture
 //! of a movement, and nothing at all while it rests. docs/plugins.md has the
 //! messages; what they may be is all a plugin can rely on.
+//!
+//! Those that say they can may also be turned on for the computer's own screen,
+//! where their pictures are over its windows; see `roam`.
 
 use crate::config;
 use crate::i18n::Lang;
 use crate::media::Shuffle;
 use crate::platform;
-use crate::render::{Canvas, Rect, Sprite};
+use crate::render::{Canvas, Laid, Rect, Sprite};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -104,6 +107,9 @@ struct Manifest {
     program: String,
     #[serde(default)]
     hears: Vec<Hears>,
+    /// Whether it may be turned on for the computer's screen too.
+    #[serde(default)]
+    screen: bool,
 }
 
 /// A plugin in its folder.
@@ -189,6 +195,8 @@ pub struct Offered {
     /// Empty if it does not say.
     pub version: String,
     pub on: bool,
+    /// Whether it is turned on for the computer's screen; None if that is not for it.
+    pub screen: Option<bool>,
     /// Why it does not run though it is turned on, or would not.
     pub trouble: Option<String>,
 }
@@ -311,6 +319,13 @@ pub struct Step {
     show: Vec<Show>,
 }
 
+impl Step {
+    #[cfg(test)]
+    pub fn new(at: u64, show: Vec<Show>) -> Self {
+        Self { at, lazy: false, show }
+    }
+}
+
 /// One of its pictures, with its foot at (x, y).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Show {
@@ -429,6 +444,23 @@ impl Film {
     fn due(&self) -> Option<Instant> {
         let next = self.shown.map_or(0, |i| i + 1);
         (next..self.steps.len()).find(|&i| !self.steps[i].lazy).map(|i| self.time(i))
+    }
+
+    /// How far what it shows at `now` is on its way to where the next step has it, while it moves:
+    /// for a screen, which shows more pictures a second than there are steps.
+    fn glide(&self, now: Instant) -> (f32, f32) {
+        /// Steps further apart than this, or that far from each other, are no movement.
+        const LONG: u64 = 130;
+        const FAR: f32 = 80.0;
+        let Some(i) = self.step(now) else { return (0.0, 0.0) };
+        let foot = |i: usize| self.steps.get(i).and_then(|s| Some((s.at, s.show.first()?)));
+        let (Some((from, a)), Some((to, b))) = (foot(i), foot(i + 1)) else { return (0.0, 0.0) };
+        let (dx, dy, long) = (b.x - a.x, b.y - a.y, to - from);
+        if long == 0 || long > LONG || dx.hypot(dy) > FAR {
+            return (0.0, 0.0);
+        }
+        let p = (now.saturating_duration_since(self.time(i)).as_secs_f32() * 1000.0 / long as f32).min(1.0);
+        (dx * p, dy * p)
     }
 
     /// Whether it moves without a stop about `now`, at ten steps a second or more: a blink does not.
@@ -601,6 +633,8 @@ impl Callers {
 /// The plugins installed, and those turned on, which run.
 pub struct Host {
     folder: Option<PathBuf>,
+    /// Whether this is for the computer's screen, where only those run that say they can.
+    screen: bool,
     installed: Vec<Plugin>,
     wrong: Vec<Wrong>,
     running: Vec<Running>,
@@ -619,6 +653,7 @@ impl Host {
     pub fn new(folder: Option<PathBuf>, hear: impl Fn(u64, Heard) + Send + Sync + 'static) -> Self {
         Self {
             folder,
+            screen: false,
             installed: Vec::new(),
             wrong: Vec::new(),
             running: Vec::new(),
@@ -631,10 +666,16 @@ impl Host {
         }
     }
 
+    /// The same for the computer's screen.
+    pub fn for_screen(folder: Option<PathBuf>, hear: impl Fn(u64, Heard) + Send + Sync + 'static) -> Self {
+        Self { screen: true, ..Self::new(folder, hear) }
+    }
+
     /// Looks which plugins there are, and has those in `on` run, and no others.
     /// Returns true if one that was shown no longer is.
     pub fn look(&mut self, on: &[String], lang: Lang) -> bool {
-        let (installed, wrong) = self.folder.as_deref().map(installed).unwrap_or_default();
+        let (mut installed, wrong) = self.folder.as_deref().map(installed).unwrap_or_default();
+        installed.retain(|p| p.manifest.screen || !self.screen);
         for w in wrong.iter().filter(|w| !self.wrong.contains(w)) {
             eprintln!("FleetStrip: plugin {}: {}", w.id, w.why);
         }
@@ -677,13 +718,16 @@ impl Host {
     }
 
     /// The plugins installed, for the settings window: also those that cannot be run, and why.
-    pub fn offered(&self, on: &[String], lang: Lang) -> Vec<Offered> {
+    /// `roaming` are those turned on for the computer's screen.
+    pub fn offered(&self, on: &[String], roaming: &[String], lang: Lang) -> Vec<Offered> {
         let t = lang.strings();
         let offer = |id: &str, m: Option<&Manifest>, trouble: Option<String>| {
             let words = |of: fn(&Manifest) -> &Words| m.map_or(String::new(), |m| of(m).in_lang(lang).to_string());
             let name = Some(words(|m| &m.name)).filter(|n| !n.is_empty()).unwrap_or(id.to_string());
             let version = m.map_or(String::new(), |m| m.version.clone());
-            Offered { id: id.to_string(), name, description: words(|m| &m.description), version, on: on.iter().any(|o| o == id), trouble }
+            let listed = |all: &[String]| all.iter().any(|o| o == id);
+            let screen = m.is_some_and(|m| m.screen && platform::roams()).then(|| listed(roaming));
+            Offered { id: id.to_string(), name, description: words(|m| &m.description), version, on: listed(on), screen, trouble }
         };
         let given_up = |p: &Plugin| self.failed.get(p.id()).is_some_and(|f| f.times >= TRIES);
         let good = self.installed.iter().map(|p| offer(p.id(), Some(&p.manifest), given_up(p).then(|| t.plugin_ended.to_string())));
@@ -783,12 +827,21 @@ impl Host {
         }
     }
 
+    /// Whose picture is at (x, y) at `now`, and which: the last one shown is on top, and behind a card there is none.
+    fn at(&self, (x, y): (f32, f32), now: Instant) -> Option<(&Running, &Show)> {
+        let hit = self.showing(now).filter(|(_, sprite, s, before)| sprite.is_at((x, y), (s.x, s.y), s.flip, s.tall) && !before.iter().any(|r| r.contains(x, y)));
+        hit.last().map(|(r, _, s, _)| (r, s))
+    }
+
+    /// The number of the run whose picture is at (x, y) at `now`.
+    pub fn whose(&self, point: (f32, f32), now: Instant) -> Option<u64> {
+        self.at(point, now).map(|(r, _)| r.number)
+    }
+
     /// Tells the plugin whose picture is at (x, y) at `now` of a click there, and
     /// how many replies are `unread`. Returns false if there is none.
     pub fn clicked(&mut self, (x, y): (f32, f32), now: Instant, unread: usize) -> bool {
-        // The last one shown is on top. Behind a card, it is the card that is clicked.
-        let hit = self.showing(now).filter(|(_, sprite, s, before)| sprite.is_at((x, y), (s.x, s.y), s.flip, s.tall) && !before.iter().any(|r| r.contains(x, y))).last();
-        let Some((r, _, s, _)) = hit else { return false };
+        let Some((r, s)) = self.at((x, y), now) else { return false };
         let hears = &r.plugin.manifest.hears;
         if hears.contains(&Hears::Clicks) {
             let unread = if hears.contains(&Hears::Replies) { unread } else { 0 };
@@ -831,6 +884,20 @@ impl Host {
             let step = r.film.as_ref().and_then(|f| Some((f, &f.steps[f.step(now)?])));
             step.into_iter().flat_map(|(f, step)| step.show.iter().map(move |s| (f, s))).filter_map(move |(f, s)| Some((r, r.pictures.get(&s.picture)?, s, f.before(s))))
         })
+    }
+
+    /// What each plugin shows at `now`, to be drawn by itself: the number of its run, and its pictures, one over the other, where they are.
+    pub fn apart(&self, now: Instant) -> Vec<(u64, Vec<Laid<'_>>)> {
+        let mut all: Vec<(u64, Vec<Laid>)> = Vec::new();
+        for (r, sprite, s, behind) in self.showing(now) {
+            let by = r.film.as_ref().map_or((0.0, 0.0), |f| f.glide(now));
+            let laid = Laid { sprite, name: &s.picture, at: (s.x + by.0, s.y + by.1), flip: s.flip, tall: s.tall, behind };
+            match all.last_mut().filter(|(number, _)| *number == r.number) {
+                Some((_, of_it)) => of_it.push(laid),
+                None => all.push((r.number, vec![laid])),
+            }
+        }
+        all
     }
 
     /// Lays what is to be shown at `now` over a picture.
@@ -887,6 +954,16 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn what_moves_is_on_its_way_between_two_steps() {
+        let to = |at, x: f32| Step { at, lazy: false, show: vec![Show { picture: "a".into(), x, y: 2.0 * x, flip: false, tall: 1.0, behind: Vec::new() }] };
+        let since = Instant::now();
+        // It walks, leaves the picture for another place, rests there, and has gone a little further after that.
+        let film = Film { since, steps: vec![to(0, 0.0), to(40, 10.0), to(80, 400.0), to(120, 400.0), to(900, 404.0)], shown: None, cards: Vec::new() };
+        let by = |ms| film.glide(since + Duration::from_millis(ms));
+        assert_eq!([by(0), by(20), by(60), by(100), by(500), by(2000)], [(0.0, 0.0), (5.0, 10.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]);
+    }
+
     fn step(at: u64, lazy: bool) -> Step {
         Step { at, lazy, show: vec![Show { picture: "a".into(), x: 1.0, y: 2.0, flip: false, tall: 1.0, behind: Vec::new() }] }
     }
@@ -914,7 +991,7 @@ mod tests {
         let mut host = Host::new(Some(dir.clone()), |_, _| {});
         let on = ["fish".to_string()];
         host.look(&on, Lang::ZhHans);
-        let all = host.offered(&on, Lang::ZhHans);
+        let all = host.offered(&on, &[], Lang::ZhHans);
         // By its folder's name where nothing else is known of it.
         let shown: Vec<_> = all.iter().map(|p| (p.name.as_str(), p.version.as_str(), p.on)).collect();
         assert_eq!((shown, host.any()), (vec![("ant", "", false), ("小鱼", "1.2", true)], false));
@@ -988,11 +1065,11 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut host = Host::new(Some(dir.clone()), move |n, h| drop(tx.send((n, h))));
         assert!(!host.look(&[], Lang::ZhHans) && !host.any());
-        let offered = host.offered(&[], Lang::ZhHans);
+        let offered = host.offered(&[], &[], Lang::ZhHans);
         assert_eq!(offered, [Offered { id: "fish".into(), name: "小鱼".into(), version: "1.2".into(), ..Default::default() }]);
         let on = ["fish".to_string()];
         host.look(&on, Lang::ZhHans);
-        assert!(host.any() && host.hears_replies() && host.offered(&on, Lang::En)[0].on);
+        assert!(host.any() && host.hears_replies() && host.offered(&on, &[], Lang::En)[0].on);
         let card = Card { widget: "claude".into(), x: 0.0, y: 0.0, width: 9.0, height: 9.0 };
         host.set_stage(Some(Stage { width: 100, height: 50, cards: vec![card], ..Default::default() }));
         host.replied(2, 0);
@@ -1167,11 +1244,11 @@ mod tests {
         host.look(&on, Lang::En);
         assert!(!host.any());
         // Left alone after a few times, which the settings window says.
-        assert_eq!(host.offered(&on, Lang::En)[0].trouble, None);
+        assert_eq!(host.offered(&on, &[], Lang::En)[0].trouble, None);
         for _ in 1..TRIES {
             note_failure(&mut host.failed, "fish");
         }
-        assert_eq!(host.offered(&on, Lang::En)[0].trouble.as_deref(), Some(Lang::En.strings().plugin_ended));
+        assert_eq!(host.offered(&on, &[], Lang::En)[0].trouble.as_deref(), Some(Lang::En.strings().plugin_ended));
         // Turned off and on again, it gets another try.
         host.look(&[], Lang::En);
         host.look(&on, Lang::En);

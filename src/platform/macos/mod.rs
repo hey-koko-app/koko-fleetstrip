@@ -2,6 +2,7 @@
 //! opening the settings file, the floating window, the settings window.
 
 pub mod cf;
+pub mod figures;
 pub mod floating;
 pub mod gallery;
 pub mod hid;
@@ -530,6 +531,16 @@ fn parent(pid: i32) -> Option<i32> {
 /// A process and those above it, from it up.
 fn chain(pid: i32) -> impl Iterator<Item = i32> {
     std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).take(16)
+}
+
+/// The same as a list: among them is the app whose window a program in a terminal or an editor is in.
+pub fn line_of(pid: i32) -> Vec<i32> {
+    chain(pid).collect()
+}
+
+/// Whether plugins may roam the computer's own screen.
+pub fn roams() -> bool {
+    true
 }
 
 /// The processes that one started.

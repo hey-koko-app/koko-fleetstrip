@@ -19,7 +19,7 @@ use crate::settings_window::{Change, SPONSOR, Script, VERSION};
 use crate::snapshot::Look;
 #[cfg(unix)]
 use crate::signals;
-use crate::{floating, gallery, icon, platform, plugins};
+use crate::{floating, gallery, icon, platform, plugins, roam};
 // Linux has the same of its own, in `shell`.
 #[cfg(not(target_os = "linux"))]
 use tao::{
@@ -47,6 +47,8 @@ enum UserEvent {
     Step(i32),
     /// Claude Code sessions or Codex threads replied, and a notification or sound is wanted.
     Replied(Replies),
+    /// What the plugins on the computer's screen show, or ask for.
+    Roam(roam::Event),
     /// Asked to stop by a signal, as `kill` or Control-C send: quits as the menu does.
     Quit,
     /// Started once more: opens the settings, for one who does not find the icon.
@@ -611,7 +613,20 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
     let frames = event_loop.create_proxy();
     let replies = event_loop.create_proxy();
     let chosen = event_loop.create_proxy();
+    let roaming = event_loop.create_proxy();
+    let roam = platform::roams().then(|| {
+        roam::Roam::start(move |e| {
+            let _ = roaming.send_event(UserEvent::Roam(e));
+        })
+    });
+    let clicked = roam.clone();
+    let mut figures = platform::Figures::new(move |point| {
+        if let Some(r) = &clicked {
+            r.clicked(point);
+        }
+    });
     let mut engine = Some(Engine::start(
+        roam.clone(),
         move |s| {
             let _ = proxy.send_event(UserEvent::Status(s));
         },
@@ -761,6 +776,20 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
                     platform::play_sound();
                 }
             }
+            Event::UserEvent(UserEvent::Roam(e)) => match e {
+                roam::Event::Figure(f) => figures.show(f),
+                roam::Event::Gone(id) => figures.remove(id),
+                roam::Event::Area => {
+                    if let Some(r) = &roam {
+                        r.set_area(figures.area());
+                    }
+                }
+                roam::Event::OpenReply => {
+                    if let Some(eng) = &engine {
+                        eng.open_reply();
+                    }
+                }
+            },
             Event::UserEvent(UserEvent::Window(floating::Event::Close)) => {
                 let Some(eng) = &engine else { return };
                 if editing.is_some() {
@@ -1158,6 +1187,9 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
             // Quit some other way, as by the system when logging out: the
             // engine lets the panel have the rest of a picture it is sending.
             Event::LoopDestroyed => {
+                if let Some(r) = &roam {
+                    r.stop();
+                }
                 if let Some(mut eng) = engine.take() {
                     eng.stop();
                 }
@@ -1204,6 +1236,7 @@ fn change_setting(change: Change, eng: &Engine, s: &Status, editing: Option<&mut
             window.show_login();
         }
         Change::Plugin(id, on) => eng.set_plugin(id, on),
+        Change::Roaming(id, on) => eng.set_roaming(id, on),
         Change::PluginsFolder => open_plugins_folder(),
         Change::OpenFile => open_settings_file(),
         Change::Support => platform::open_address(SPONSOR),

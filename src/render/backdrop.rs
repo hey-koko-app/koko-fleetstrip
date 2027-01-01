@@ -4,7 +4,7 @@
 //! the scene. While only the scene moves, the pictures between the seconds need
 //! not draw them again (`Canvas::move_scene`).
 
-use super::{CORNER, Canvas, Rect, lay, passing, rounded};
+use super::{CORNER, Canvas, Part, Rect, lay, over, passing, rounded};
 use crate::seasons::{Season, scatter, scene};
 use crate::theme::Mode;
 use tiny_skia::{FillRule, FilterQuality, Mask, Pixmap, Transform};
@@ -32,6 +32,8 @@ pub(super) struct Backdrop {
     open: Vec<u8>,
     /// Where the cards of the current layout are.
     pub cards: Vec<Rect>,
+    /// The scene as last drawn, with what is blurred under the cards, and without these.
+    air: Option<Pixmap>,
     /// The cards and what is on them as last drawn, on nothing.
     pub front: Option<Pixmap>,
     /// Those of the desktop left, its ground and what is open of it, while another comes; and whether that one is drawn.
@@ -78,7 +80,7 @@ impl Canvas {
         scene::stirring(season, mode, &mut ground, (self.width, self.height), self.scale, 0.0, None);
         let frost = averaged(&ground, self.frost_block())?;
         let (ground_key, open, cards) = (String::new(), Vec::new(), Vec::new());
-        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key, open, cards, front: None, going: None, coming: false, drawn: None })
+        Some(Backdrop { season, mode, at: 0.0, sharp, frost, ground, ground_key, open, cards, air: None, front: None, going: None, coming: false, drawn: None })
     }
 
     /// `FROST` in pixels.
@@ -117,11 +119,23 @@ impl Canvas {
     fn move_scene_on(&mut self) {
         let Some(b) = &mut self.backdrop else { return };
         b.drawn = Some(b.at);
-        self.pixmap.data_mut().copy_from_slice(b.ground.data());
-        scene::moving(b.season, b.mode, &mut self.pixmap, (self.width, self.height), self.scale, b.at, Some(&b.open));
+        let air = b.air.get_or_insert_with(|| b.ground.clone());
+        air.data_mut().copy_from_slice(b.ground.data());
+        scene::moving(b.season, b.mode, air, (self.width, self.height), self.scale, b.at, Some(&b.open));
+        self.pixmap.data_mut().copy_from_slice(air.data());
         if let Some(front) = &b.front {
             lay(&mut self.pixmap, front, (0, 1.0));
         }
+    }
+
+    /// Takes `front` to be the cards and what is on them, of which only that in `part` changed.
+    pub(super) fn lay_part(&mut self, front: Pixmap, part: &Part) {
+        let Some(b) = &mut self.backdrop else { return };
+        if let Some(air) = &b.air {
+            part.each(&mut self.pixmap, air, |to, from| to.copy_from_slice(from));
+            part.each(&mut self.pixmap, &front, |to, from| to.chunks_exact_mut(4).zip(from.chunks_exact(4)).for_each(|(b, a)| over(b, [a[0], a[1], a[2], a[3]])));
+        }
+        b.front = Some(front);
     }
 
     /// Something is drawn over the picture that the next one is not to have.
@@ -280,6 +294,42 @@ mod tests {
         // The calibration picture leaves nothing to lay on a scene.
         c.end_layout();
         assert!(!c.move_scene());
+    }
+
+    #[test]
+    fn one_card_is_drawn_again_by_itself() {
+        let cards = [CARD, Rect::new(134.0, 20.0, 90.0, 60.0)];
+        let on = |c: &mut Canvas, i: usize, text: u32| {
+            c.plain_card(cards[i]);
+            c.fill_rect(Rect::new(cards[i].x + 12.0, 40.0, 30.0, 20.0), Rgba::hex(text).alpha(0.8));
+        };
+        let both = |c: &mut Canvas, one: u32, two: u32| {
+            c.begin("two");
+            on(c, 0, one);
+            on(c, 1, two);
+            c.lay_on_scene();
+        };
+        for season in Season::ALL.into_iter().map(Some).chain([None]) {
+            let mut c = canvas(season, 1.0);
+            assert!(!c.redraw(cards[1], |_| panic!()), "nothing is drawn yet");
+            both(&mut c, 0xFF0000, 0x00FF00);
+            let before = c.pixmap.clone();
+            // The same picture as with both drawn, also once the scene has gone on, and no trace of what was there.
+            for (at, text) in [(1.0, 0x0000FF), (2.5, 0xFFFFFF), (2.5, 0x00FF00)] {
+                c.set_scene(season, at);
+                assert!(c.move_scene() == season.is_some() && c.redraw(cards[1], |c| on(c, 1, text)));
+                let mut whole = canvas(season, at);
+                both(&mut whole, 0xFF0000, text);
+                assert!(c.pixmap.data() == whole.pixmap.data(), "{season:?} at {at}");
+            }
+            assert!(season.is_none() == (c.pixmap.data() == before.data()));
+            // Nor is it forgotten as the scene goes on.
+            c.set_scene(season, 4.0);
+            c.move_scene();
+            let mut whole = canvas(season, 4.0);
+            both(&mut whole, 0xFF0000, 0x00FF00);
+            assert!(c.pixmap.data() == whole.pixmap.data(), "{season:?}");
+        }
     }
 
     #[test]

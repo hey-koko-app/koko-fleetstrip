@@ -257,6 +257,23 @@ fn lay(picture: &mut Pixmap, top: &Pixmap, (x, opacity): (i32, f32)) {
     }
 }
 
+/// Some of a picture's columns and rows, each from one to before another.
+struct Part {
+    across: (usize, usize),
+    down: (usize, usize),
+}
+
+impl Part {
+    /// Calls `f` with each row of it on `to`, and the same of `from`, which is as large.
+    fn each(&self, to: &mut Pixmap, from: &Pixmap, mut f: impl FnMut(&mut [u8], &[u8])) {
+        let (row, (left, right)) = (to.width() as usize * 4, self.across);
+        for y in self.down.0..self.down.1 {
+            let at = y * row + left * 4..y * row + right * 4;
+            f(&mut to.data_mut()[at.clone()], &from.data()[at]);
+        }
+    }
+}
+
 /// Puts a premultiplied colour over a pixel.
 #[inline(always)]
 pub(crate) fn over(pixel: &mut [u8], c: [u8; 4]) {
@@ -500,20 +517,42 @@ impl Canvas {
     }
 
     fn keep_in_base(&mut self, r: Rect) {
-        let Some(base) = self.base.as_mut() else { return };
-        let (w, h, k) = (self.pixmap.width() as i32, self.pixmap.height() as i32, self.scale);
-        let x0 = ((r.x * k - 2.0).floor() as i32).clamp(0, w);
-        let x1 = ((r.max_x() * k + 2.0).ceil() as i32).clamp(0, w);
-        let y0 = ((r.y * k - 2.0).floor() as i32).clamp(0, h);
-        let y1 = ((r.max_y() * k + 2.0).ceil() as i32).clamp(0, h);
-        let stride = (w * 4) as usize;
-        let src = self.pixmap.data();
-        let dst = base.data_mut();
-        for y in y0..y1 {
-            let a = y as usize * stride + x0 as usize * 4;
-            let b = y as usize * stride + x1 as usize * 4;
-            dst[a..b].copy_from_slice(&src[a..b]);
+        let part = self.part(r);
+        if let Some(base) = self.base.as_mut() {
+            part.each(base, &self.pixmap, |to, from| to.copy_from_slice(from));
         }
+    }
+
+    /// The pixels of a card, with its very edge.
+    fn part(&self, r: Rect) -> Part {
+        let (w, h, k) = (self.pixmap.width() as f32, self.pixmap.height() as f32, self.scale);
+        let whole = |from: f32, to: f32, most: f32| ((from * k - 2.0).floor().clamp(0.0, most) as usize, (to * k + 2.0).ceil().clamp(0.0, most) as usize);
+        Part { across: whole(r.x, r.max_x(), w), down: whole(r.y, r.max_y(), h) }
+    }
+
+    /// Has `draw` draw what is on the card at `r` again, on the card as it was first, and leaves
+    /// all else as it is. False, and nothing done, if no layout is drawn. Nothing may be laid over the
+    /// picture then, and a scene has to be as last drawn: see `move_scene`.
+    pub fn redraw(&mut self, r: Rect, draw: impl FnOnce(&mut Canvas)) -> bool {
+        let on_scene = self.backdrop.is_some();
+        let front = self.backdrop.as_mut().and_then(|b| b.front.take());
+        if self.base_key.is_empty() || self.base.is_none() || front.is_some() != on_scene {
+            return false;
+        }
+        // What is on the cards is apart while there is a scene.
+        let picture = front.map(|front| std::mem::replace(&mut self.pixmap, front));
+        let part = self.part(r);
+        if let Some(base) = &self.base {
+            part.each(&mut self.pixmap, base, |to, from| to.copy_from_slice(from));
+        }
+        self.texts.retain(|t| !r.contains(t.mid_x(), t.mid_y()));
+        self.reuse_base = true;
+        draw(self);
+        if let Some(picture) = picture {
+            let front = std::mem::replace(&mut self.pixmap, picture);
+            self.lay_part(front, &part);
+        }
+        true
     }
 
     /// Width of the layout, in its own units.

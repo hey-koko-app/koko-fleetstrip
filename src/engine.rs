@@ -26,7 +26,7 @@ use crate::screens::{self, EditView};
 use crate::seasons::{Season, scatter, scene};
 use crate::theme::{Mode, Theme};
 use crate::timefmt::LocalTime;
-use crate::widgets::Data;
+use crate::widgets::{self, Data};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
@@ -707,11 +707,13 @@ struct Worker {
     /// The season behind the cards, if any, and since when it has moved.
     season: Option<Season>,
     scene_since: Instant,
-    /// In the picture being drawn, only the scene moves: the cards are as last drawn, and when that was.
+    /// In the picture being drawn, only the scene moves: the cards are as last drawn, but for those of
+    /// sessions at work if a `wave` runs on in it; and when one last did.
     scene_only: bool,
     /// How many seconds the scene had gone on as it was last drawn: pictures for what moves over it may come more often.
     scene_at: f64,
-    cards_drawn: Instant,
+    wave: bool,
+    waved: Instant,
     /// The clicks of the last seconds that something scatters from, and how many there ever were.
     scattered: Vec<Scattered>,
     clicks: u32,
@@ -819,7 +821,8 @@ impl Worker {
             scene_since: Instant::now(),
             scene_only: false,
             scene_at: 0.0,
-            cards_drawn: Instant::now(),
+            wave: false,
+            waved: Instant::now(),
             scattered: Vec::new(),
             clicks: 0,
             plugins,
@@ -1408,9 +1411,17 @@ impl Worker {
 
     /// Whether a wave runs through a working session's words in the Claude Code or Codex widget.
     fn waving(&self) -> bool {
-        let busy = |sessions: &[Session]| sessions.iter().any(|s| s.state == claude::State::Working);
-        (self.shown_widgets.contains(&Widget::Claude) && busy(self.claude.sessions()))
-            || (self.shown_widgets.contains(&Widget::Codex) && busy(self.codex.sessions()))
+        self.shown_widgets.iter().any(|w| self.waves(w))
+    }
+
+    /// Whether it does in this widget.
+    fn waves(&self, widget: &Widget) -> bool {
+        let sessions = match widget {
+            Widget::Claude => self.claude.sessions(),
+            Widget::Codex => self.codex.sessions(),
+            _ => return false,
+        };
+        sessions.iter().any(|s| s.state == claude::State::Working)
     }
 
     /// Whether a season moves behind the cards of a picture on show.
@@ -1433,12 +1444,11 @@ impl Worker {
     }
 
     /// Whether the cards can stay as last drawn in the next picture: nothing on
-    /// them moves, or only a wave, which every other picture is enough for.
+    /// them moves, or only a wave, for which its own card is enough.
     fn cards_stay(&self) -> bool {
         self.calibrate_until.is_none()
-            && (self.scene_moves() || self.plugins.any())
+            && (self.scene_moves() || self.plugins.any() || self.waving())
             && self.cards_still()
-            && (!self.waving() || self.cards_drawn.elapsed() < WAVE_FRAME * 3 / 4)
     }
 
     /// The picture plugins show something on: the panel's, or the floating
@@ -1561,8 +1571,10 @@ impl Worker {
         self.repaint = false;
         self.widgets_moving.set(false);
         let sampled = Instant::now();
-        if !self.scene_only {
-            self.cards_drawn = sampled;
+        // A wave is on every card drawn, and runs on in every other picture at most.
+        self.wave = self.scene_only && self.waving() && self.waved.elapsed() >= WAVE_FRAME * 3 / 4;
+        if self.wave || !self.scene_only {
+            self.waved = sampled;
         }
         // Not quite a whole frame of it is enough: those who ask for more pictures do so at times of their own.
         let scene = self.scene_since.elapsed().as_secs_f64();
@@ -1670,7 +1682,10 @@ impl Worker {
     fn paint_cards(&self, canvas: &mut Canvas, board: Board, calibrating: bool, edit: Option<&EditView>) {
         canvas.set_theme(Theme::on(self.mode(), self.season.is_some()));
         canvas.set_scene(self.season, self.scene_at);
-        if self.scene_only && (canvas.move_scene() || canvas.stands()) {
+        // What is marked on a layout being edited is drawn with its cards.
+        let apart = !self.wave || edit.is_none();
+        let stays = self.scene_only && apart && (canvas.move_scene() || canvas.stands());
+        if stays && !self.wave {
             return;
         }
         canvas.set_fonts(&self.store.current.font, self.lang);
@@ -1703,6 +1718,13 @@ impl Worker {
             media_scale: self.media_scale(board),
             zones: &self.zones_now,
         };
+        if stays {
+            let items = self.items(board);
+            for (p, r) in layout::arrange(board, &items).into_iter().filter(|(p, _)| self.waves(&p.widget)) {
+                canvas.redraw(r, |c| widgets::draw(c, strings, &data, &p.widget, &[], r));
+            }
+            return;
+        }
         match edit {
             Some(v) => {
                 let rects = self.edit_slide.rects(v, Instant::now());

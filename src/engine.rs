@@ -516,8 +516,10 @@ const WAVE_FRAME: Duration = Duration::from_millis(200);
 /// Eight a second are smooth enough for what falls slowly, and few enough for
 /// the panel to be sent them in full colour resolution, which keeps text sharp.
 const SCENE_FRAME: Duration = Duration::from_millis(125);
-/// The least time between pictures for what plugins show, and for what scatters from a click.
+/// The least time between pictures for what plugins show.
 const PLUGIN_FRAME: Duration = Duration::from_millis(38);
+/// The time between pictures while something scatters from a click: 24 a second.
+const SCATTER_FRAME: Duration = Duration::from_micros(41_667);
 /// How many clicks what scatters from shows of at a time.
 const SCATTERED: usize = 12;
 /// How long texts may be elsewhere before plugins are told: many change every second, and move a little.
@@ -1367,7 +1369,7 @@ impl Worker {
     /// The time between pictures if it sets that, as nothing on the cards
     /// moves that wants more of them: less while something scatters over them.
     fn scene_pace(&self) -> Option<Duration> {
-        let gap = if self.scatters(None) { PLUGIN_FRAME } else { SCENE_FRAME };
+        let gap = if self.scatters(None) { SCATTER_FRAME } else { SCENE_FRAME };
         (self.scene_moves() && self.cards_still()).then_some(gap)
     }
 
@@ -1403,7 +1405,9 @@ impl Worker {
         self.plugins_board()?;
         let still = self.softened && !self.plugins.flows(Instant::now());
         let due = if still { Some(self.plugins_drawn) } else { self.plugins.due() };
-        due.map(|t| t.max(self.plugins_drawn + PLUGIN_FRAME))
+        // In step with what scatters, if anything does.
+        let gap = if self.scatters(None) { SCATTER_FRAME } else { PLUGIN_FRAME };
+        due.map(|t| t.max(self.plugins_drawn + gap))
     }
 
     /// Whether something scatters from a click on `board`, or on any.
@@ -1464,7 +1468,7 @@ impl Worker {
         }
         if self.moving() {
             let gap = self.frame_time();
-            return Some(if self.scatters(None) { gap.min(PLUGIN_FRAME) } else { gap });
+            return Some(if self.scatters(None) { gap.min(SCATTER_FRAME) } else { gap });
         }
         self.scene_pace().or(self.waving().then_some(WAVE_FRAME))
     }
@@ -1776,7 +1780,7 @@ impl Worker {
                 self.clicks = self.clicks.wrapping_add(1);
                 self.scattered.push(Scattered { board, at: (x, y), since: Instant::now(), seed: self.clicks });
                 // At once rather than with the scene's next picture.
-                self.next_frame = self.next_frame.min(self.plugins_drawn + PLUGIN_FRAME);
+                self.next_frame = self.next_frame.min(self.plugins_drawn + SCATTER_FRAME);
             }
             return false;
         };

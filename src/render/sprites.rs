@@ -43,7 +43,8 @@ impl Sprite {
         let (x, y) = (self.foot.0 + if flip { -across } else { across }, self.foot.1 + down);
         let picture = &self.sizes[0];
         let per_unit = picture.width() as f32 / self.width;
-        x >= 0.0 && y >= 0.0 && picture.pixel((x * per_unit) as u32, (y * per_unit) as u32).is_some_and(|p| p.alpha() > 64)
+        // `pixel` goes on in the next row beyond the right edge.
+        (0.0..self.width).contains(&x) && y >= 0.0 && picture.pixel((x * per_unit) as u32, (y * per_unit) as u32).is_some_and(|p| p.alpha() > 64)
     }
 
     /// What it takes up while its foot is at `place`, turned round and `tall` as `Canvas::put_sprite` has it.
@@ -392,6 +393,8 @@ mod tests {
         let on = |x: f32, y: f32, flip, tall| half.is_at((x, y), (50.0, 40.0), flip, tall);
         assert_eq!([on(45.0, 35.0, false, 1.0), on(55.0, 35.0, false, 1.0), on(55.0, 35.0, true, 1.0)], [true, false, true]);
         assert_eq!([on(45.0, 25.0, false, 1.0), on(45.0, 25.0, false, 2.0), on(45.0, 41.0, false, 1.0), on(39.0, 35.0, false, 1.0)], [false, true, false, false]);
+        // Nor is it beyond either side, where the picture's next row would begin.
+        assert_eq!([on(65.0, 35.0, false, 1.0), on(35.0, 35.0, true, 1.0), on(125.0, 31.0, false, 1.0)], [false; 3]);
     }
 
     #[test]

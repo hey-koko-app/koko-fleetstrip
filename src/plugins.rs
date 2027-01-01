@@ -89,6 +89,8 @@ enum Hears {
     Clicks,
     /// Where the pictures of other plugins stay, to keep out of their way.
     Others,
+    /// That it is picked up with the mouse, which it cannot be otherwise.
+    Drags,
     #[serde(other)]
     Other,
 }
@@ -294,6 +296,18 @@ enum Tell<'a> {
         #[serde(skip_serializing_if = "is_zero")]
         unread: usize,
     },
+    /// It was picked up with the mouse at (x, y), where its foot is, and goes where that goes.
+    Grabbed { x: i32, y: i32 },
+    /// It was let go with its foot at (x, y).
+    Dropped { x: i32, y: i32 },
+}
+
+/// A plugin picked up with the mouse, on the computer's screen.
+struct Held {
+    /// Where the foot of its first picture is, whatever it says itself.
+    foot: (f32, f32),
+    /// It was let go, and is to say where it goes from there.
+    let_go: bool,
 }
 
 /// What a plugin says, a line of JSON each.
@@ -498,6 +512,7 @@ struct Running {
     others: Vec<Place>,
     /// When one of its pictures was clicked, until it answered by opening something.
     clicked: Option<Instant>,
+    held: Option<Held>,
 }
 
 impl Running {
@@ -524,6 +539,7 @@ impl Running {
             stays: Vec::new(),
             others: Vec::new(),
             clicked: None,
+            held: None,
         })
     }
 
@@ -628,6 +644,17 @@ impl Callers {
             self.until = Some(now + CALLING);
         }
     }
+}
+
+/// One of the pictures to show.
+struct Shown<'a> {
+    by: &'a Running,
+    sprite: &'a Sprite,
+    show: &'a Show,
+    /// Where its foot is.
+    at: (f32, f32),
+    /// The cards it is behind.
+    behind: Vec<Rect>,
 }
 
 /// The plugins installed, and those turned on, which run.
@@ -764,6 +791,8 @@ impl Host {
             }
             Heard::Play(steps, since) => {
                 let cards = self.stage.iter().flat_map(|s| &s.cards).map(|c| Rect::new(c.x, c.y, c.width, c.height)).collect();
+                // Let go before that, it is where it says again.
+                self.running[i].held.take_if(|h| h.let_go);
                 self.running[i].film = Some(Film { since, steps, shown: None, cards });
                 self.turns += 1;
                 self.running[i].stays = self.running[i].stays(self.turns);
@@ -827,31 +856,54 @@ impl Host {
         }
     }
 
-    /// Whose picture is at (x, y) at `now`, and which: the last one shown is on top, and behind a card there is none.
-    fn at(&self, (x, y): (f32, f32), now: Instant) -> Option<(&Running, &Show)> {
-        let hit = self.showing(now).filter(|(_, sprite, s, before)| sprite.is_at((x, y), (s.x, s.y), s.flip, s.tall) && !before.iter().any(|r| r.contains(x, y)));
-        hit.last().map(|(r, _, s, _)| (r, s))
-    }
-
-    /// The number of the run whose picture is at (x, y) at `now`.
-    pub fn whose(&self, point: (f32, f32), now: Instant) -> Option<u64> {
-        self.at(point, now).map(|(r, _)| r.number)
+    /// Whose picture is at (x, y) at `now`, and which, by its name: the last one shown is on top, and behind a card there is none.
+    pub fn at(&self, (x, y): (f32, f32), now: Instant) -> Option<(u64, String)> {
+        let on = |s: &Shown| s.sprite.is_at((x, y), s.at, s.show.flip, s.show.tall) && !s.behind.iter().any(|r| r.contains(x, y));
+        self.showing(now).filter(on).last().map(|s| (s.by.number, s.show.picture.clone()))
     }
 
     /// Tells the plugin whose picture is at (x, y) at `now` of a click there, and
     /// how many replies are `unread`. Returns false if there is none.
     pub fn clicked(&mut self, (x, y): (f32, f32), now: Instant, unread: usize) -> bool {
-        let Some((r, s)) = self.at((x, y), now) else { return false };
+        let Some((number, picture)) = self.at((x, y), now) else { return false };
+        self.clicked_on(number, &picture, (x, y), unread);
+        true
+    }
+
+    /// Tells the plugin whose run is `number` of a click on this picture of it.
+    pub fn clicked_on(&mut self, number: u64, picture: &str, (x, y): (f32, f32), unread: usize) {
+        let Some(r) = self.running.iter_mut().find(|r| r.number == number) else { return };
         let hears = &r.plugin.manifest.hears;
         if hears.contains(&Hears::Clicks) {
             let unread = if hears.contains(&Hears::Replies) { unread } else { 0 };
-            r.tell(&Tell::Clicked { x: x.round() as i32, y: y.round() as i32, on: Some(&s.picture), unread });
+            r.tell(&Tell::Clicked { x: x.round() as i32, y: y.round() as i32, on: Some(picture), unread });
         }
-        let number = r.number;
-        for r in self.running.iter_mut().filter(|r| r.number == number) {
-            r.clicked = Some(Instant::now());
+        r.clicked = Some(Instant::now());
+    }
+
+    /// Where the foot of the first picture is that the plugin whose run is `number` shows at `now`.
+    pub fn foot(&self, number: u64, now: Instant) -> Option<(f32, f32)> {
+        self.showing(now).find(|s| s.by.number == number).map(|s| s.at)
+    }
+
+    /// Has a plugin picked up with the mouse be where that holds it, its foot at (x, y), until it is let go.
+    /// Returns false if it cannot be picked up.
+    pub fn hold(&mut self, number: u64, (x, y): (f32, f32)) -> bool {
+        let Some(r) = self.running.iter_mut().find(|r| r.number == number && r.plugin.manifest.hears.contains(&Hears::Drags)) else { return false };
+        if r.held.as_ref().is_none_or(|h| h.let_go) {
+            r.tell(&Tell::Grabbed { x: x.round() as i32, y: y.round() as i32 });
         }
+        r.held = Some(Held { foot: (x, y), let_go: false });
         true
+    }
+
+    /// Lets it go. It stays there until it says what it does then.
+    pub fn let_go(&mut self, number: u64) {
+        let Some(r) = self.running.iter_mut().find(|r| r.number == number) else { return };
+        let Some(held) = r.held.as_mut().filter(|h| !h.let_go) else { return };
+        held.let_go = true;
+        let (x, y) = held.foot;
+        r.tell(&Tell::Dropped { x: x.round() as i32, y: y.round() as i32 });
     }
 
     /// Whether the plugin whose run is `number` may open a session: once for
@@ -878,20 +930,27 @@ impl Host {
         self.running.iter().any(|r| r.film.as_ref().is_some_and(|f| f.flows(now)))
     }
 
-    /// What to show at `now`, who shows it, and the cards it is behind.
-    fn showing(&self, now: Instant) -> impl Iterator<Item = (&Running, &Sprite, &Show, Vec<Rect>)> {
+    /// What to show at `now`.
+    fn showing(&self, now: Instant) -> impl Iterator<Item = Shown<'_>> {
         self.running.iter().flat_map(move |r| {
             let step = r.film.as_ref().and_then(|f| Some((f, &f.steps[f.step(now)?])));
-            step.into_iter().flat_map(|(f, step)| step.show.iter().map(move |s| (f, s))).filter_map(move |(f, s)| Some((r, r.pictures.get(&s.picture)?, s, f.before(s))))
+            step.into_iter().flat_map(move |(film, step)| {
+                // Held, all of it is moved so that its first foot is where that is, before all cards.
+                let held = r.held.as_ref().zip(step.show.first()).map(|(h, first)| (h.foot.0 - first.x, h.foot.1 - first.y));
+                step.show.iter().filter_map(move |show| {
+                    let (by, behind) = held.map_or_else(|| ((0.0, 0.0), film.before(show)), |by| (by, Vec::new()));
+                    Some(Shown { by: r, sprite: r.pictures.get(&show.picture)?, show, at: (show.x + by.0, show.y + by.1), behind })
+                })
+            })
         })
     }
 
     /// What each plugin shows at `now`, to be drawn by itself: the number of its run, and its pictures, one over the other, where they are.
     pub fn apart(&self, now: Instant) -> Vec<(u64, Vec<Laid<'_>>)> {
         let mut all: Vec<(u64, Vec<Laid>)> = Vec::new();
-        for (r, sprite, s, behind) in self.showing(now) {
-            let by = r.film.as_ref().map_or((0.0, 0.0), |f| f.glide(now));
-            let laid = Laid { sprite, name: &s.picture, at: (s.x + by.0, s.y + by.1), flip: s.flip, tall: s.tall, behind };
+        for Shown { by: r, sprite, show, at, behind } in self.showing(now) {
+            let on = r.film.as_ref().filter(|_| r.held.is_none()).map_or((0.0, 0.0), |f| f.glide(now));
+            let laid = Laid { sprite, name: &show.picture, at: (at.0 + on.0, at.1 + on.1), flip: show.flip, tall: show.tall, behind };
             match all.last_mut().filter(|(number, _)| *number == r.number) {
                 Some((_, of_it)) => of_it.push(laid),
                 None => all.push((r.number, vec![laid])),
@@ -902,8 +961,8 @@ impl Host {
 
     /// Lays what is to be shown at `now` over a picture.
     pub fn draw(&self, canvas: &mut Canvas, now: Instant) {
-        for (_, sprite, s, before) in self.showing(now) {
-            canvas.put_sprite(sprite, (s.x, s.y), s.flip, s.tall, &before);
+        for s in self.showing(now) {
+            canvas.put_sprite(s.sprite, s.at, s.show.flip, s.show.tall, &s.behind);
         }
     }
 
@@ -1107,6 +1166,52 @@ mod tests {
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(20));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A plugin that writes down what it is told is picked up and let go.
+    #[cfg(unix)]
+    #[test]
+    fn a_plugin_picked_up_is_where_it_is_held() {
+        let dir = folder("held", &JSON.replace("weather", "drags"), "#!/bin/sh\ncat > heard\n");
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        host.look(&["fish".to_string()], Lang::En);
+        let (n, now) = (host.runs, Instant::now());
+        let png = tiny_skia::Pixmap::new(20, 40).unwrap().encode_png().unwrap();
+        host.heard(n, Heard::Picture("a".into(), Sprite::from_png(&png, 10.0, (4.0, 18.0)).unwrap()));
+        let show = |x: f32, y: f32| Show { picture: "a".into(), x, y, flip: false, tall: 1.0, behind: vec![0] };
+        let goes = |host: &mut Host, x: f32| host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, show: vec![show(x, 40.0), show(x + 5.0, 30.0)] }], now));
+        let card = Card { widget: "claude".into(), x: 0.0, y: 0.0, width: 90.0, height: 90.0 };
+        host.set_stage(Some(Stage { width: 100, height: 50, cards: vec![card], ..Default::default() }));
+        goes(&mut host, 50.0);
+        let at = |host: &Host| host.apart(now)[0].1.iter().map(|l| (l.at, l.behind.len())).collect::<Vec<_>>();
+        assert_eq!((at(&host), host.foot(n, now)), (vec![((50.0, 40.0), 1), ((55.0, 30.0), 1)], Some((50.0, 40.0))));
+        // Held, it is there with all its pictures, before all cards, whatever it says.
+        assert!(!host.hold(n + 1, (7.0, 8.0)) && host.hold(n, (70.2, 20.0)));
+        goes(&mut host, 10.0);
+        assert_eq!(at(&host), [((70.2, 20.0), 0), ((75.2, 10.0), 0)]);
+        assert!(host.hold(n, (80.0, 21.0)));
+        host.let_go(n);
+        host.let_go(n);
+        // It stays there until it says where it goes then.
+        assert_eq!(at(&host)[0], ((80.0, 21.0), 0));
+        goes(&mut host, 30.0);
+        assert_eq!(at(&host)[0], ((30.0, 40.0), 1));
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let heard = std::fs::read_to_string(dir.join("fish/heard")).unwrap_or_default();
+            if heard.ends_with("{\"type\":\"grabbed\",\"x\":70,\"y\":20}\n{\"type\":\"dropped\",\"x\":80,\"y\":21}\n") {
+                break;
+            }
+            assert!(Instant::now() < end, "{heard}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(host);
+        // One that does not hear of it cannot be picked up.
+        std::fs::write(dir.join("fish/plugin.json"), JSON).unwrap();
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        host.look(&["fish".to_string()], Lang::En);
+        assert!(!host.hold(host.runs, (1.0, 1.0)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

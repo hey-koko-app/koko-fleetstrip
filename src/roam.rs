@@ -35,6 +35,11 @@ const RESTS: Duration = Duration::from_millis(1500);
 const ABOUT: f32 = 12.0;
 const AT_WORK: (f32, f32) = (260.0, 170.0);
 
+/// The mouse pressed on a figure and moved so far, in points, picks it up; less is a click.
+const PICKS_UP: f32 = 4.0;
+/// As near as this a figure comes to the edges of the screen, by its foot, while it is held.
+const EDGE: f32 = 30.0;
+
 /// How far the stage goes on below the free part of the screen: on the strip, too, the floor is
 /// so far above the lower edge.
 const BELOW: f32 = 14.0;
@@ -111,9 +116,19 @@ enum Told {
     /// Sessions of Claude Code and threads of Codex replied, by the processes they run in.
     Replied(Vec<i32>, Vec<i32>),
     Unread(usize),
-    Clicked((f32, f32)),
+    Mouse(u64, Mouse, (f32, f32)),
     Heard(u64, Heard),
     Stop,
+}
+
+/// What the mouse does to a figure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mouse {
+    /// Its button goes down on it.
+    Down,
+    /// It moves with the button down since, wherever it is by now.
+    Drag,
+    Up,
 }
 
 /// What it takes to have plugins roam the screen; clones tell the same ones.
@@ -159,9 +174,9 @@ impl Roam {
         let _ = self.tx.send(Told::Unread(unread));
     }
 
-    /// The mouse was clicked on a figure, at this point of the screen.
-    pub fn clicked(&self, point: (f32, f32)) {
-        let _ = self.tx.send(Told::Clicked(point));
+    /// The mouse does something to the figure of this ID, at this point of the screen.
+    pub fn mouse(&self, id: u64, what: Mouse, point: (f32, f32)) {
+        let _ = self.tx.send(Told::Mouse(id, what, point));
     }
 
     /// Lets the plugins go.
@@ -320,6 +335,18 @@ fn wider(reach: Option<Rect>, r: &Rect) -> Rect {
     Rect::new(left, top, right - left, bottom - top)
 }
 
+/// A figure on which the mouse's button is down.
+struct Pressed {
+    id: u64,
+    /// The picture of it that the pointer was on.
+    picture: String,
+    /// Where the pointer was then, and where the figure stood, on the stage.
+    from: (f32, f32),
+    foot: (f32, f32),
+    /// It was picked up since.
+    held: bool,
+}
+
 struct Worker {
     host: Host,
     eyes: Box<dyn Eyes>,
@@ -338,6 +365,7 @@ struct Worker {
     rests: ((f32, f32), Instant),
     busy: Option<Rect>,
     figures: HashMap<u64, Shown>,
+    pressed: Option<Pressed>,
     /// When they were last drawn.
     drawn: Instant,
     next_look: Instant,
@@ -364,6 +392,7 @@ impl Worker {
             rests: ((0.0, 0.0), now),
             busy: None,
             figures: HashMap::new(),
+            pressed: None,
             drawn: now,
             next_look: now,
             next_area: now,
@@ -442,9 +471,10 @@ impl Worker {
                 self.host.replied(claude.len(), codex.len());
             }
             Told::Unread(n) => self.unread = n,
-            Told::Clicked(point) => {
+            Told::Mouse(id, what, point) => {
+                self.pointer = point;
                 if let Some(at) = self.on_stage(point) {
-                    self.host.clicked(at, now, self.unread);
+                    self.mouse(id, what, at, now);
                 }
             }
             Told::Heard(run, Heard::OpenReply) => {
@@ -456,6 +486,33 @@ impl Worker {
                 self.host.heard(run, what);
             }
             Told::Stop => {}
+        }
+    }
+
+    /// What the mouse does at `at` on the stage: it clicks a figure, or picks it up, carries it about and lets it go.
+    fn mouse(&mut self, id: u64, what: Mouse, at: (f32, f32), now: Instant) {
+        if what == Mouse::Down {
+            // By the time this is heard it may have gone on a little from under the pointer.
+            let picture = self.host.at(at, now).filter(|(whose, _)| *whose == id).map(|(_, picture)| picture);
+            let first = || self.figures.get(&id).and_then(|f| f.made.of.first()).map(|p| p.0.clone());
+            let Some((picture, foot)) = picture.or_else(first).zip(self.host.foot(id, now)) else { return };
+            self.pressed = Some(Pressed { id, picture, from: at, foot, held: false });
+            return;
+        }
+        let Some(p) = self.pressed.as_mut().filter(|p| p.id == id) else { return };
+        let (dx, dy) = (at.0 - p.from.0, at.1 - p.from.1);
+        if p.held || dx.hypot(dy) > PICKS_UP {
+            let Some(free) = self.area.map(|a| a.free) else { return };
+            let foot = ((p.foot.0 + dx).clamp(EDGE, free.w - EDGE), (p.foot.1 + dy).clamp(EDGE, free.h));
+            p.held = self.host.hold(id, foot);
+        }
+        if what == Mouse::Up {
+            if p.held {
+                self.host.let_go(id);
+            } else {
+                self.host.clicked_on(id, &p.picture, p.from, self.unread);
+            }
+            self.pressed = None;
         }
     }
 
@@ -526,7 +583,7 @@ impl Worker {
     /// Has the figures be as they are to be at `now`.
     fn draw(&mut self, now: Instant) {
         self.drawn = now;
-        let pointed = self.on_stage(self.pointer).and_then(|at| self.host.whose(at, now));
+        let pointed = self.on_stage(self.pointer).and_then(|at| self.host.at(at, now)).map(|(id, _)| id);
         let mut there = HashSet::new();
         let area = self.area.filter(|_| self.host.stage().is_some());
         for (area, (id, laid)) in area.iter().flat_map(|a| self.host.apart(now).into_iter().map(move |f| (a, f))) {
@@ -534,7 +591,9 @@ impl Worker {
             // On whole pixels: as sharp wherever it is, and not to be drawn anew for that.
             let whole = |v: f32| (v * area.scale).round() / area.scale;
             let at = (area.free.x + whole(foot.0), area.free.y + whole(foot.1));
-            let (made, solid, old) = (Made::of(&laid, foot), pointed == Some(id), self.figures.get(&id));
+            // With the button down on it, it hears of the mouse until that is up again.
+            let solid = pointed == Some(id) || self.pressed.as_ref().is_some_and(|p| p.id == id);
+            let (made, old) = (Made::of(&laid, foot), self.figures.get(&id));
             let (reach, picture) = match old.filter(|o| o.made == made) {
                 Some(o) => (o.reach, None),
                 None => {
@@ -557,6 +616,7 @@ impl Worker {
             }
             there.contains(id)
         });
+        self.pressed.take_if(|p| !there.contains(&p.id));
         self.host.shown(now);
     }
 }

@@ -619,10 +619,10 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
             let _ = roaming.send_event(UserEvent::Roam(e));
         })
     });
-    let clicked = roam.clone();
-    let mut figures = platform::Figures::new(move |point| {
-        if let Some(r) = &clicked {
-            r.clicked(point);
+    let pressed = roam.clone();
+    let mut figures = platform::Figures::new(move |id, what, point| {
+        if let Some(r) = &pressed {
+            r.mouse(id, what, point);
         }
     });
     let mut engine = Some(Engine::start(

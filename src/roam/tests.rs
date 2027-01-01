@@ -107,7 +107,7 @@ mod running {
         let dir = std::env::temp_dir().join(format!("fleetstrip-roam-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("fish")).unwrap();
-        std::fs::write(dir.join("fish/plugin.json"), r#"{"id":"fish","name":"Fish","api":1,"program":"fish","screen":true,"hears":["replies","clicks"]}"#).unwrap();
+        std::fs::write(dir.join("fish/plugin.json"), r#"{"id":"fish","name":"Fish","api":1,"program":"fish","screen":true,"hears":["replies","clicks","drags"]}"#).unwrap();
         std::fs::write(dir.join("fish/fish"), "#!/bin/sh\ncat > heard\n").unwrap();
         std::fs::set_permissions(dir.join("fish/fish"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -152,10 +152,28 @@ mod running {
         w.turn(at(1100));
         assert!(matches!(&taken()[..], [Event::Figure(f)] if f.solid && f.picture.is_none()));
         w.hear(Told::Unread(2), at(1110));
-        w.hear(Told::Clicked((154.0, 225.0)), at(1110));
+        // A hand that is not quite still clicks all the same.
+        for (what, x) in [(Mouse::Down, 154.0), (Mouse::Drag, 156.0), (Mouse::Up, 157.0)] {
+            w.hear(Told::Mouse(run, what, (x, 225.0)), at(1110));
+        }
         w.hear(Told::Heard(run, Heard::OpenReply), at(1120));
         w.hear(Told::Heard(run, Heard::OpenReply), at(1130));
         assert!(matches!(taken()[..], [Event::OpenReply]));
+        // Held, it goes with the mouse, no further than the screen, and with the pointer where it was on it.
+        for (what, x, y) in [(Mouse::Down, 150.0, 220.0), (Mouse::Drag, 250.0, 320.0), (Mouse::Drag, 5000.0, 5000.0), (Mouse::Drag, 350.0, 420.0)] {
+            w.hear(Told::Mouse(run, what, (x, y)), at(1200));
+            w.turn(at(1200));
+        }
+        let held: Vec<((f32, f32), bool)> = taken().into_iter().filter_map(|e| if let Event::Figure(f) = e { Some((f.at, f.solid)) } else { None }).collect();
+        assert_eq!(held, [((254.0, 330.0), true), ((1510.0, 930.0), true), ((354.0, 430.0), true)]);
+        seen.0.lock().unwrap().1 = (350.0, 420.0);
+        w.hear(Told::Mouse(run, Mouse::Up, (350.0, 420.0)), at(1300));
+        w.turn(at(1300));
+        assert!(taken().is_empty());
+        w.hear(Told::Heard(run, Heard::Play(vec![step(0, 314.0, 600.0)], at(1400))), at(1400));
+        seen.0.lock().unwrap().1 = (350.0, 625.0);
+        w.turn(at(1400));
+        assert!(matches!(&taken()[..], [Event::Figure(f)] if f.at == (354.0, 630.0) && f.solid));
         // Resting there is no work.
         w.turn(at(5000));
         assert!(w.busy.is_none());
@@ -176,7 +194,7 @@ mod running {
         assert!(matches!(taken()[..], [Event::Gone(1)]));
         let wanted = [
             "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0}],"texts":[],"marks":[[300,200,600,400]],"perches":[]}"#,
-            r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
+            r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#"{"type":"grabbed","x":214,"y":300}"#, r#"{"type":"dropped","x":314,"y":400}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
             r#""cards":[]"#, r#""widget":"claude","x":400.0"#, r#""texts":[[730,685,260,170]]"#, r#"{"type":"away"}"#,
         ];
         let end = Instant::now() + Duration::from_secs(20);

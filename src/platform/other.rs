@@ -32,7 +32,7 @@ pub fn line_of(_pid: i32) -> Vec<i32> {
 pub struct Figures;
 
 impl Figures {
-    pub fn new(_on_click: impl Fn((f32, f32)) + 'static) -> Self {
+    pub fn new(_on_mouse: impl Fn(u64, crate::roam::Mouse, (f32, f32)) + 'static) -> Self {
         Self
     }
 

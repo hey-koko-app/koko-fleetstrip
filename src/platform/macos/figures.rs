@@ -7,7 +7,7 @@
 use super::cf::{self, Cf};
 use super::floating::{at_once, image};
 use crate::render::Rect;
-use crate::roam::{Area, Figure, Window};
+use crate::roam::{Area, Figure, Mouse, Window};
 use core_foundation_sys::base::CFTypeRef;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -74,10 +74,12 @@ pub fn pointer() -> (f32, f32) {
 
 // MARK: The windows of the figures
 
-type OnClick = Rc<dyn Fn((f32, f32))>;
+/// What the mouse does to which figure, and where on the screen.
+type OnMouse = Rc<dyn Fn(u64, Mouse, (f32, f32))>;
 
 struct Ivars {
-    on_click: OnClick,
+    id: u64,
+    on_mouse: OnMouse,
 }
 
 define_class!(
@@ -96,17 +98,32 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
-            let p = NSEvent::mouseLocation();
-            (self.ivars().on_click)((p.x as f32, (main_height(self.mtm()) - p.y) as f32));
+            self.says(Mouse::Down);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, _event: &NSEvent) {
+            self.says(Mouse::Drag);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            self.says(Mouse::Up);
         }
     }
 );
 
 impl FigureView {
-    fn new(mtm: MainThreadMarker, on_click: OnClick) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { on_click });
+    fn new(mtm: MainThreadMarker, id: u64, on_mouse: OnMouse) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars { id, on_mouse });
         // SAFETY: the designated initializer of NSView.
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+    }
+
+    /// Where the pointer is now, not where it was in the window as the event came about: that moves along.
+    fn says(&self, what: Mouse) {
+        let p = NSEvent::mouseLocation();
+        (self.ivars().on_mouse)(self.ivars().id, what, (p.x as f32, (main_height(self.mtm()) - p.y) as f32));
     }
 }
 
@@ -123,18 +140,18 @@ struct One {
 /// The figures on the screen.
 pub struct Figures {
     mtm: MainThreadMarker,
-    on_click: OnClick,
+    on_mouse: OnMouse,
     space: Option<CFRetained<CGColorSpace>>,
     all: HashMap<u64, One>,
 }
 
 impl Figures {
-    /// `on_click` hears where on the screen one was clicked. To be made on the main thread, where AppKit runs.
-    pub fn new(on_click: impl Fn((f32, f32)) + 'static) -> Self {
+    /// `on_mouse` hears what the mouse does to one. To be made on the main thread, where AppKit runs.
+    pub fn new(on_mouse: impl Fn(u64, Mouse, (f32, f32)) + 'static) -> Self {
         let mtm = MainThreadMarker::new().expect("figures live on the main thread");
         // SAFETY: reading an immutable CoreGraphics constant.
         let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
-        Self { mtm, on_click: Rc::new(on_click), space, all: HashMap::new() }
+        Self { mtm, on_mouse: Rc::new(on_mouse), space, all: HashMap::new() }
     }
 
     /// The main screen, which has the menu bar.
@@ -149,7 +166,7 @@ impl Figures {
         })
     }
 
-    fn create(&self) -> One {
+    fn create(&self, id: u64) -> One {
         let mtm = self.mtm;
         let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
         let window = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), NSRect::ZERO, style, NSBackingStoreType::Buffered, false);
@@ -166,7 +183,7 @@ impl Figures {
         window.setHasShadow(false);
         window.setIgnoresMouseEvents(true);
         window.setAnimationBehavior(NSWindowAnimationBehavior::None);
-        let view = FigureView::new(mtm, self.on_click.clone());
+        let view = FigureView::new(mtm, id, self.on_mouse.clone());
         let (root, layer) = (CALayer::new(), CALayer::new());
         // SAFETY: a plain property of a layer we own.
         unsafe { layer.setContentsGravity(kCAGravityResize) };
@@ -181,7 +198,7 @@ impl Figures {
     pub fn show(&mut self, f: Figure) {
         let height = main_height(self.mtm);
         if !self.all.contains_key(&f.id) {
-            let one = self.create();
+            let one = self.create(f.id);
             self.all.insert(f.id, one);
         }
         let Some(one) = self.all.get(&f.id) else { return };

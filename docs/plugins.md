@@ -45,7 +45,7 @@ plugins/my-plugin/
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
 | `screen` | `true` if it may be on the computer's own screen too; see below. May be left out. |
-| `hears` | What it wants to hear of: `["replies", "clicks", "others"]`, some of them or none; may be left out. |
+| `hears` | What it wants to hear of: `["replies", "clicks", "others", "drags"]`, some of them or none; may be left out. |
 
 FleetStrip starts the program in its folder and lets it go by closing its standard
 input: it should end then, and is ended after two seconds. One that ends by itself is
@@ -123,6 +123,10 @@ already, and is told and says the same, with the screen as its stage:
 - What windows show is not known. `marks` is the window in front, if there is room beside it, and
   `texts` is about where the pointer rests: both are better kept clear.
 - Clicks are told if they are on one of its pictures, and none beside them.
+- One that hears of `drags` can be picked up with the mouse. It is told `{"type":"grabbed","x":300,"y":350}`
+  then, with the foot of the first of its pictures there, and that goes with the mouse, whatever the
+  plugin says: it says how it looks meanwhile. `{"type":"dropped","x":500,"y":90}` is told once it is let
+  go there, and it stays there until the plugin says what it shows next.
 - While an app has the whole screen, as while that is locked, it is told `away`.
 
 Its pictures are above all ordinary windows. What is `behind` a card is not seen there. As screens

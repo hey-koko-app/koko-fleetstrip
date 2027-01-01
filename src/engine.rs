@@ -19,6 +19,7 @@ use crate::output;
 use crate::panel::models::{Encoding, Identity, Pace};
 use crate::panel::{self, Found, MAX_JPEG, Panel, PanelError};
 use crate::platform;
+use crate::parts::Parts;
 use crate::plugins::{self, Heard, Offered, Stage};
 use crate::render::Canvas;
 use crate::roam::Roam;
@@ -729,6 +730,8 @@ struct Worker {
     dimmed: Vec<u8>,
     /// The JPEG quality that did for the last of them, by its place among those tried.
     quality: usize,
+    /// The pictures last sent to a panel that takes them in parts.
+    parts: Option<Parts>,
     /// When they were last told where things are.
     told: Instant,
     /// The sessions they were told had replied, the last ones last, by their IDs, and whether they are Codex's.
@@ -832,6 +835,7 @@ impl Worker {
             softened: false,
             dimmed: Vec::new(),
             quality: 0,
+            parts: None,
             told: Instant::now(),
             told_of: Vec::new(),
             unread: 0,
@@ -1628,7 +1632,12 @@ impl Worker {
                 // One that moves is over before the next is due, whatever drawing it took.
                 let gap = self.frame_gap().filter(|_| self.sliding() || self.moving());
                 let left = |gap: Duration| gap.saturating_sub(sampled.elapsed() + ENCODING).max(gap / 2);
-                if gap.is_none() && self.softened {
+                // Only what changed is encoded again, unless all of it moves.
+                let most = identity.most_at(if self.softened { plugins::FPS } else { 1 });
+                let parts = if gap.is_none() && identity.takes_parts() { self.parts.get_or_insert_default().jpeg(&rgba, w, h, chroma, most) } else { None };
+                if parts.is_some() {
+                    parts
+                } else if gap.is_none() && self.softened {
                     output::jpeg_near(&rgba, w, h, chroma, identity.most_at(plugins::FPS), &mut self.quality)
                 } else {
                     output::jpeg(&rgba, w, h, chroma, gap.map_or(MAX_JPEG, |gap| identity.most_in(left(gap).as_millis() as u64)))

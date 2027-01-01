@@ -26,6 +26,7 @@ pub mod media;
 pub mod metrics;
 pub mod output;
 pub mod panel;
+mod parts;
 pub mod platform;
 pub mod plugins;
 pub mod render;

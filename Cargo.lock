@@ -507,6 +507,7 @@ dependencies = [
  "memchr",
  "memmap2",
  "mozjpeg",
+ "mozjpeg-sys",
  "nusb",
  "objc2",
  "objc2-app-kit",

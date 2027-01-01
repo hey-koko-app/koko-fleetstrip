@@ -122,7 +122,7 @@ pub fn jpeg(rgba: &[u8], width: u32, height: u32, chroma: Chroma, most: usize) -
 }
 
 /// The qualities tried, the best first.
-const QUALITIES: [u8; 5] = [95, 90, 85, 75, 60];
+pub(crate) const QUALITIES: [u8; 5] = [95, 90, 85, 75, 60];
 
 /// The same for one of many pictures alike that follow each other fast: only the
 /// first is tried at every quality. `from` is where to begin, for the next one.

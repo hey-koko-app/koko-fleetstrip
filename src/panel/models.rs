@@ -147,6 +147,11 @@ impl Identity {
         }
     }
 
+    /// Whether the panel takes a JPEG cut into parts by restart markers: see `parts`.
+    pub fn takes_parts(&self) -> bool {
+        matches!(self.wire, Wire::Ly)
+    }
+
     /// Whether the panel answers each picture, so that one it no longer shows is noticed.
     pub fn acknowledges(&self) -> bool {
         !matches!(self.wire, Wire::Hid | Wire::Bulk)

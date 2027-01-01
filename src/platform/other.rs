@@ -28,6 +28,24 @@ pub fn line_of(_pid: i32) -> Vec<i32> {
     Vec::new()
 }
 
+/// Has the thread that calls this run as soon as it has something to do.
+pub fn be_on_time() {}
+
+/// Says when the screen shows its next picture: nobody asks.
+pub struct Beat;
+
+impl Beat {
+    pub fn new(_tick: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        None
+    }
+
+    pub fn run(&mut self, _on: bool) {}
+
+    pub fn runs(&self) -> bool {
+        false
+    }
+}
+
 /// What roams the screen: nothing.
 pub struct Figures;
 
@@ -36,11 +54,9 @@ impl Figures {
         Self
     }
 
-    pub fn area(&self) -> Option<crate::roam::Area> {
+    pub fn area(&mut self) -> Option<crate::roam::Area> {
         None
     }
 
-    pub fn show(&mut self, _figure: crate::roam::Figure) {}
-
-    pub fn remove(&mut self, _id: u64) {}
+    pub fn show(&mut self, _changes: crate::roam::Changes) {}
 }

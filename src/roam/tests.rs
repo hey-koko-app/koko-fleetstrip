@@ -71,12 +71,26 @@ fn a_stretch_is_left_open_beside_what_is_over_it() {
     assert_eq!(left(&[(20.0, 30.0)]), [(0.0, 10.0)]);
 }
 
+fn figure(id: u64, x: f32, image: u32) -> Figure {
+    Figure { id, at: (x, 0.0), image, solid: false }
+}
+
+fn picture(id: u32) -> Image {
+    Image { id, rgba: Vec::new(), width: 0, height: 0, rect: Rect::new(0.0, 0.0, 0.0, 0.0) }
+}
+
 #[test]
-fn a_figures_room_grows_and_stays() {
-    let usual = wider(None, &Rect::new(-40.0, -80.0, 80.0, 85.0));
-    assert_eq!(usual, Rect::new(-80.0, -120.0, 160.0, 160.0));
-    assert_eq!(wider(Some(usual), &Rect::new(-80.0, -100.0, 90.0, 100.0)), usual);
-    assert_eq!(wider(Some(usual), &Rect::new(-90.0, -100.0, 90.0, 100.0)), Rect::new(-120.0, -120.0, 200.0, 160.0));
+fn of_changes_not_asked_for_the_last_ones_count_and_no_picture_is_lost() {
+    let mut all = Changes::default();
+    assert!(all.is_empty());
+    all.add(Changes { images: vec![picture(1), picture(2)], figures: vec![figure(7, 1.0, 1), figure(8, 1.0, 2)], ..Default::default() });
+    all.add(Changes { images: vec![picture(3)], dropped: vec![1], figures: vec![figure(7, 2.0, 3)], ..Default::default() });
+    assert_eq!(all.figures, [figure(8, 1.0, 2), figure(7, 2.0, 3)]);
+    // One is gone, and comes again.
+    all.add(Changes { gone: vec![8, 7], dropped: vec![2, 3], ..Default::default() });
+    all.add(Changes { images: vec![picture(4)], figures: vec![figure(7, 5.0, 4)], ..Default::default() });
+    assert_eq!((&all.figures, &all.gone, &all.dropped), (&vec![figure(7, 5.0, 4)], &vec![8, 7], &vec![1, 2, 3]));
+    assert_eq!(all.images.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
 }
 
 /// With a plugin that is a shell script.
@@ -84,7 +98,6 @@ fn a_figures_room_grows_and_stays() {
 mod running {
     use super::*;
     use crate::plugins::Step;
-    use std::sync::{Arc, Mutex};
 
     /// A screen made up, as it is now.
     #[derive(Clone, Default)]
@@ -131,38 +144,60 @@ mod running {
         seen.0.lock().unwrap().0 = vec![window(1, 340.0, 230.0, 600.0, 400.0)];
         let say = events.clone();
         let host = Host::for_screen(Some(dir.clone()), |_, _| {});
-        let mut w = Worker::new(host, Box::new(seen.clone()), Box::new(move |e| say.lock().unwrap().push(e)));
-        let taken = || std::mem::take(&mut *events.lock().unwrap());
+        let (changes, asked) = (Arc::<Mutex<Changes>>::default(), Arc::<AtomicBool>::default());
+        let ask = asked.clone();
+        let mut w = Worker::new(host, Box::new(seen.clone()), Box::new(move |e| say.lock().unwrap().push(e)), changes.clone(), Box::new(move || ask.store(true, Ordering::Relaxed)));
+        // What is said, and what is shown then.
+        let said = || std::mem::take(&mut *events.lock().unwrap());
+        let taken = || {
+            let (told, new) = (said().iter().any(|e| matches!(e, Event::Changed)), std::mem::take(&mut *changes.lock().unwrap()));
+            assert_eq!(told, !new.is_empty());
+            new
+        };
+        // Does what is due, and looks where the windows are if that is asked for.
+        let eyes = seen.clone();
+        let turn = move |w: &mut Worker, now: Instant| {
+            w.turn(now, true);
+            if asked.swap(false, Ordering::Relaxed) {
+                w.sees((!eyes.away()).then(|| eyes.windows()), now);
+                w.turn(now, true);
+            }
+        };
         let t0 = Instant::now();
         let at = |ms| t0 + Duration::from_millis(ms);
         // Nothing to do while nothing is turned on.
         assert!(w.wakes(t0).is_none());
         // One that is not made for the screen does not run there, whatever the settings say.
         w.hear(Told::On(vec!["crab".into(), "fish".into()], Lang::En), t0);
-        w.turn(t0);
-        assert!(matches!(taken()[..], [Event::Area]) && w.wakes(t0).is_some_and(|t| t <= at(200)));
+        turn(&mut w, t0);
+        assert!(matches!(said()[..], [Event::Area]) && w.wakes(t0).is_some_and(|t| t <= at(2000)));
+        // None starts before it is known how large the screen is.
+        assert!(!w.host.any());
         w.hear(Told::Area(Some(AREA)), at(1));
+        turn(&mut w, at(1));
+        assert!(w.host.any() && w.scale.load(Ordering::Relaxed) == 2.0f32.to_bits());
         let run = 1;
         w.hear(Told::Heard(run, Heard::Picture("a".into(), square())), at(2));
         let show = |x: f32, y: f32| vec![serde_json::from_value(serde_json::json!({ "picture": "a", "x": x, "y": y })).unwrap()];
         let step = |at: u64, x: f32, y: f32| Step::new(at, show(x, y));
         w.hear(Told::Heard(run, Heard::Play(vec![step(0, 100.0, 200.0), step(1000, 110.0, 200.0), step(1040, 114.0, 200.0)], at(10))), at(10));
-        w.turn(at(20));
-        let Some(Event::Figure(f)) = taken().pop() else { panic!() };
-        let p = f.picture.unwrap();
+        turn(&mut w, at(20));
+        let new = taken();
+        let ([f], [p]) = (&new.figures[..], &new.images[..]) else { panic!("{new:?}") };
         // Two pixels a point, and a pixel more on each side; its foot is at its place on the screen.
-        assert_eq!((f.at, f.solid, p.width, p.height, p.rect), ((140.0, 230.0), false, 42, 42, Rect::new(-10.5, -20.5, 21.0, 21.0)));
+        assert_eq!((f.at, f.solid, f.image, p.width, p.height, p.rect), ((140.0, 230.0), false, p.id, 42, 42, Rect::new(-10.5, -20.5, 21.0, 21.0)));
         // Nothing new, nothing said; then it moves on, with the same picture, also between two steps.
-        w.turn(at(40));
+        turn(&mut w, at(40));
         assert!(taken().is_empty());
-        w.turn(at(1030));
-        w.turn(at(1060));
-        let moved: Vec<(f32, bool)> = taken().into_iter().filter_map(|e| if let Event::Figure(f) = e { Some((f.at.0, f.picture.is_none())) } else { None }).collect();
-        assert_eq!(moved, [(152.0, true), (154.0, true)]);
+        for (ms, x) in [(1030, 152.0), (1060, 154.0)] {
+            turn(&mut w, at(ms));
+            let new = taken();
+            assert!(new.images.is_empty() && matches!(&new.figures[..], [f] if f.at.0 == x), "{new:?}");
+        }
         // With the pointer on it, clicks are for it.
         seen.0.lock().unwrap().1 = (154.0, 225.0);
-        w.turn(at(1100));
-        assert!(matches!(&taken()[..], [Event::Figure(f)] if f.solid && f.picture.is_none()));
+        turn(&mut w, at(1100));
+        assert!(matches!(&taken().figures[..], [f] if f.solid));
         w.hear(Told::Unread(2), at(1110));
         // A hand that is not quite still clicks all the same.
         for (what, x) in [(Mouse::Down, 154.0), (Mouse::Drag, 156.0), (Mouse::Up, 157.0)] {
@@ -170,40 +205,44 @@ mod running {
         }
         w.hear(Told::Heard(run, Heard::OpenReply), at(1120));
         w.hear(Told::Heard(run, Heard::OpenReply), at(1130));
-        assert!(matches!(taken()[..], [Event::OpenReply]));
+        assert!(matches!(said()[..], [Event::OpenReply]));
         // Held, it goes with the mouse, no further than the screen, and with the pointer where it was on it.
+        let mut held = Vec::new();
         for (what, x, y) in [(Mouse::Down, 150.0, 220.0), (Mouse::Drag, 250.0, 320.0), (Mouse::Drag, 5000.0, 5000.0), (Mouse::Drag, 350.0, 420.0)] {
             w.hear(Told::Mouse(run, what, (x, y)), at(1200));
-            w.turn(at(1200));
+            turn(&mut w, at(1200));
+            if what == Mouse::Drag {
+                held.extend(taken().figures.into_iter().map(|f| (f.at, f.solid)));
+            }
         }
-        let held: Vec<((f32, f32), bool)> = taken().into_iter().filter_map(|e| if let Event::Figure(f) = e { Some((f.at, f.solid)) } else { None }).collect();
         assert_eq!(held, [((254.0, 330.0), true), ((1510.0, 930.0), true), ((354.0, 430.0), true)]);
         seen.0.lock().unwrap().1 = (350.0, 420.0);
         w.hear(Told::Mouse(run, Mouse::Up, (350.0, 420.0)), at(1300));
-        w.turn(at(1300));
+        turn(&mut w, at(1300));
         assert!(taken().is_empty());
         w.hear(Told::Heard(run, Heard::Play(vec![step(0, 314.0, 600.0)], at(1400))), at(1400));
         seen.0.lock().unwrap().1 = (350.0, 625.0);
-        w.turn(at(1400));
-        assert!(matches!(&taken()[..], [Event::Figure(f)] if f.at == (354.0, 630.0) && f.solid));
+        turn(&mut w, at(1400));
+        assert!(matches!(&taken().figures[..], [f] if f.at == (354.0, 630.0) && f.solid));
         // Resting there is no work.
-        w.turn(at(5000));
+        turn(&mut w, at(5000));
         assert!(w.busy.is_none());
         // A session of the app whose window this is replied. Then the window goes elsewhere.
         w.hear(Told::Replied(vec![77], Vec::new()), at(5010));
         seen.0.lock().unwrap().0 = vec![window(1, 440.0, 230.0, 600.0, 400.0)];
         seen.0.lock().unwrap().1 = (900.0, 800.0);
-        w.turn(at(5300));
-        w.turn(at(5600));
-        w.turn(at(6000));
+        turn(&mut w, at(5300));
+        turn(&mut w, at(5600));
+        turn(&mut w, at(6000));
         // The pointer rests somewhere for a while.
-        w.turn(at(7000));
+        turn(&mut w, at(7000));
         assert_eq!(w.busy, Some(Rect::new(770.0, 715.0, 260.0, 170.0)));
         // Nobody is there.
         taken();
         seen.0.lock().unwrap().2 = true;
-        w.turn(at(8000));
-        assert!(matches!(taken()[..], [Event::Gone(1)]));
+        turn(&mut w, at(8000));
+        let new = taken();
+        assert!(new.gone == [1] && new.figures.is_empty() && !new.dropped.is_empty());
         let wanted = [
             "hello", r#"{"type":"stage","width":1500,"height":914,"desktop":0,"cards":[{"widget":"window","x":300.0,"y":200.0,"width":600.0,"height":400.0},{"widget":"window","x":300.0,"y":596.0,"width":600.0,"height":4.0}],"texts":[],"marks":[[300,200,600,310],[300,539,600,32]],"perches":[]}"#,
             r#"{"type":"clicked","x":114,"y":195,"on":"a","unread":2}"#, r#"{"type":"grabbed","x":214,"y":300}"#, r#"{"type":"dropped","x":314,"y":400}"#, r#""widget":"claude","x":300.0,"y":200.0,"width":600.0,"height":4.0"#, r#"{"type":"replied","claude":1,"codex":0}"#,
@@ -219,10 +258,25 @@ mod running {
             assert!(Instant::now() < end, "{heard}");
             std::thread::sleep(Duration::from_millis(20));
         }
+        // Of pictures that are all different, only so many are kept; one shown again is not drawn anew.
+        seen.0.lock().unwrap().2 = false;
+        turn(&mut w, at(9100));
+        let tall = |ms: u64, tall: f32| Step::new(ms, vec![serde_json::from_value(serde_json::json!({ "picture": "a", "x": 9, "y": 200, "tall": tall })).unwrap()]);
+        w.hear(Told::Heard(run, Heard::Play((0..40).map(|i| tall(i * 100, 1.0 + (i % 38) as f32 / 100.0)).collect(), at(9200))), at(9200));
+        taken();
+        let (mut had, mut dropped) = (Vec::new(), Vec::new());
+        for i in 0..40 {
+            turn(&mut w, at(9210 + i * 100));
+            let new = taken();
+            had.extend(new.images.iter().map(|i| i.id));
+            dropped.extend(new.dropped);
+        }
+        // The first was there already; it and the second of 38 were dropped by the time they came again.
+        assert_eq!((had.len(), dropped.len(), &dropped[1..]), (39, 40 - KEPT, &had[..39 - KEPT]));
         // Turned off, it is let go, and there is nothing to do any more.
-        w.hear(Told::On(Vec::new(), Lang::En), at(9000));
-        w.turn(at(9000));
-        assert!(!w.host.any() && w.wakes(at(9000)).is_none() && !dir.join("crab/heard").exists());
+        w.hear(Told::On(Vec::new(), Lang::En), at(14_000));
+        turn(&mut w, at(14_000));
+        assert!(!w.host.any() && w.wakes(at(14_000)).is_none() && !dir.join("crab/heard").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -2,9 +2,10 @@
 //! there, whether there is a panel or not. They are the same programs as on the
 //! strip and are told the same: the screen is their stage, and its windows are the cards.
 //!
-//! Each plugin's pictures are in a small window of their own, a figure, which goes where
-//! they go; `platform::Figures` has those. All else is seen to here, on a thread of its own,
-//! which has nothing to do while no plugin is turned on for the screen.
+//! What a plugin shows is a figure, which `platform::Figures` puts on the screen. All else is
+//! seen to here, on a thread of its own, which has nothing to do while no plugin is turned on for
+//! the screen. It is in step with the screen while something moves. Where the windows are is looked
+//! at on another thread: the system may take as long as a picture shows to tell.
 //!
 //! Of the windows it is only known where they are, not what they show: that would
 //! take the user's leave to record the screen.
@@ -14,7 +15,9 @@ use crate::platform;
 use crate::plugins::{self, Card, Heard, Host, Stage};
 use crate::render::{self, Laid, Rect};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How often it is looked where the windows are, and while nothing of it all is seen.
@@ -26,8 +29,12 @@ const NEAR: f32 = 250.0;
 /// How often it is looked which plugins are installed, and how much of the screen is free.
 const PLUGINS: Duration = Duration::from_secs(5);
 const AREA: Duration = Duration::from_secs(2);
-/// The time between pictures while something moves: as many as most screens show.
+/// The time between pictures while something moves, if the screen does not say when it shows one;
+/// and the least, for one that shows more than are needed.
 const FRAME: Duration = Duration::from_micros(16_667);
+const LEAST: Duration = Duration::from_millis(12);
+/// How many pictures of a figure are kept, as it shows the same ones again and again.
+const KEPT: usize = 16;
 /// A window that moved is nothing to stand on until it has stayed where it is for so long.
 const STILL: Duration = Duration::from_millis(600);
 /// The pointer resting for so long within so many points is where the user is at work, and this much round it.
@@ -79,24 +86,23 @@ pub struct Window {
     pub rect: Rect,
 }
 
-/// What a plugin shows now, to be put into a small window of its own.
-#[derive(Debug)]
+/// What a plugin shows now.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Figure {
     /// Which it is: the number of the plugin's run.
     pub id: u64,
     /// Where it stands.
     pub at: (f32, f32),
-    /// How much room round that point its window has, as a place from there. That hardly ever changes.
-    pub reach: Rect,
-    /// Its picture, if that is another one than before.
-    pub picture: Option<Picture>,
-    /// Whether the pointer is on it, and a click is for it: elsewhere in its window clicks are for what is under that.
+    /// The ID of its picture.
+    pub image: u32,
+    /// Whether the pointer is on it, and a click is for it: else clicks are for what is under it.
     pub solid: bool,
 }
 
-/// A figure's picture: premultiplied RGBA.
+/// A picture of a figure: premultiplied RGBA.
 #[derive(Debug)]
-pub struct Picture {
+pub struct Image {
+    pub id: u32,
     pub rgba: Vec<u8>,
     pub width: u32,
     pub height: u32,
@@ -104,12 +110,37 @@ pub struct Picture {
     pub rect: Rect,
 }
 
+/// What changed on the screen since it was last asked for.
+#[derive(Debug, Default)]
+pub struct Changes {
+    /// Pictures not had before, and those not needed any more once the figures are as said.
+    pub images: Vec<Image>,
+    pub dropped: Vec<u32>,
+    /// Figures no longer seen. One may be among the figures again.
+    pub gone: Vec<u64>,
+    pub figures: Vec<Figure>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.images.is_empty() && self.dropped.is_empty() && self.gone.is_empty() && self.figures.is_empty()
+    }
+
+    /// With those that came after these: of each figure only the last place counts.
+    fn add(&mut self, then: Changes) {
+        self.images.extend(then.images);
+        self.dropped.extend(then.dropped);
+        self.figures.retain(|f| !then.gone.contains(&f.id) && !then.figures.iter().any(|g| g.id == f.id));
+        self.gone.extend(then.gone);
+        self.figures.extend(then.figures);
+    }
+}
+
 /// What the app hears.
 #[derive(Debug)]
 pub enum Event {
-    Figure(Figure),
-    /// The figure of this ID is no longer seen.
-    Gone(u64),
+    /// Something changed: `Roam::changes`. Not said again before that is asked for.
+    Changed,
     /// How large the screen is should be said: `Roam::set_area`.
     Area,
     /// The session that replied last is to be opened.
@@ -124,6 +155,10 @@ enum Told {
     Unread(usize),
     Mouse(u64, Mouse, (f32, f32)),
     Heard(u64, Heard),
+    /// What was looked for: the windows, or None while nobody sees them.
+    Seen(Option<Vec<Window>>),
+    /// The screen is about to show its next picture.
+    Frame,
     Stop,
 }
 
@@ -141,23 +176,56 @@ pub enum Mouse {
 #[derive(Clone)]
 pub struct Roam {
     tx: Sender<Told>,
+    changes: Arc<Mutex<Changes>>,
 }
 
 impl Roam {
     /// `on_event` is called on another thread.
     pub fn start(on_event: impl Fn(Event) + Send + 'static) -> Self {
-        Self::with(plugins::folder(), Box::new(System), on_event)
+        let (tx, rx) = mpsc::channel();
+        let (say, seen, frame) = (tx.clone(), tx.clone(), tx.clone());
+        let changes = Arc::<Mutex<Changes>>::default();
+        let (ask, asked) = mpsc::channel();
+        let named = |name: &str| std::thread::Builder::new().name(name.into());
+        let _ = named("roam-look").spawn(move || {
+            for () in asked {
+                let all = (!System.away()).then(|| System.windows());
+                if seen.send(Told::Seen(all)).is_err() {
+                    return;
+                }
+            }
+        });
+        let all = changes.clone();
+        let _ = named("roam").spawn(move || {
+            platform::be_on_time();
+            // The pictures of plugins are made to fit the screen as they come, each plugin's on a thread of its own.
+            let scale = Arc::new(AtomicU32::new(0));
+            let now = scale.clone();
+            let hear = move |run, what| {
+                let what = match what {
+                    Heard::Picture(name, sprite) => Heard::Picture(name, sprite.fitted(f32::from_bits(now.load(Ordering::Relaxed)))),
+                    other => other,
+                };
+                let _ = say.send(Told::Heard(run, what));
+            };
+            let host = Host::for_screen(plugins::folder(), hear);
+            let mut worker = Worker::new(host, Box::new(System), Box::new(on_event), all, Box::new(move || ask.send(()).unwrap_or_default()));
+            worker.scale = scale;
+            let waits = worker.frame_waits.clone();
+            worker.beat = platform::Beat::new(move || {
+                // One is enough, however late it is heard.
+                if !waits.swap(true, Ordering::AcqRel) {
+                    let _ = frame.send(Told::Frame);
+                }
+            });
+            worker.run(&rx);
+        });
+        Self { tx, changes }
     }
 
-    fn with(folder: Option<std::path::PathBuf>, eyes: Box<dyn Eyes>, on_event: impl Fn(Event) + Send + 'static) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let say = tx.clone();
-        let run = move || {
-            let host = Host::for_screen(folder, move |run, what| drop(say.send(Told::Heard(run, what))));
-            Worker::new(host, eyes, Box::new(on_event)).run(&rx);
-        };
-        let _ = std::thread::Builder::new().name("roam".into()).spawn(run);
-        Self { tx }
+    /// What changed since this was last asked.
+    pub fn changes(&self) -> Changes {
+        self.changes.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default()
     }
 
     /// Has these plugins roam, and no others.
@@ -322,39 +390,33 @@ fn left_open(stretch: (f32, f32), over: impl Iterator<Item = (f32, f32)>) -> Vec
 
 /// What a figure's picture is made of: each of the plugin's pictures, where it is beside the first of
 /// them, in hundredths of a point, and how; and the cards it is behind, beside that too.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Made {
+    /// Pixels per point.
+    scale: u32,
     of: Vec<(String, (i32, i32), bool, u32)>,
     behind: Vec<[i32; 4]>,
 }
 
 impl Made {
-    fn of(all: &[Laid], from: (f32, f32)) -> Self {
+    fn of(all: &[Laid], from: (f32, f32), scale: f32) -> Self {
         let near = |v: f32, from: f32| ((v - from) * 100.0).round() as i32;
         let of = all.iter().map(|l| (l.name.to_string(), (near(l.at.0, from.0), near(l.at.1, from.1)), l.flip, l.tall.to_bits())).collect();
         let behind = all.iter().flat_map(|l| &l.behind).map(|r| [near(r.x, from.0), near(r.y, from.1), r.w as i32, r.h as i32]).collect();
-        Self { of, behind }
+        Self { scale: scale.to_bits(), of, behind }
     }
 }
 
-/// A figure as the app was last told of it.
+/// A figure as the app was last told of it, and the pictures of it that the app has.
 struct Shown {
-    at: (f32, f32),
-    reach: Rect,
-    made: Made,
-    solid: bool,
+    figure: Figure,
+    images: HashMap<Made, Kept>,
 }
 
-/// `reach` made so large that `r` is in it, in steps, so that it soon stays as it is.
-fn wider(reach: Option<Rect>, r: &Rect) -> Rect {
-    const STEP: f32 = 40.0;
-    if let Some(old) = reach.filter(|o| r.x >= o.x && r.y >= o.y && r.max_x() <= o.max_x() && r.max_y() <= o.max_y()) {
-        return old;
-    }
-    let old = reach.unwrap_or(Rect::new(-80.0, -120.0, 160.0, 160.0));
-    let (left, top) = ((r.x.min(old.x) / STEP).floor() * STEP, (r.y.min(old.y) / STEP).floor() * STEP);
-    let (right, bottom) = ((r.max_x().max(old.max_x()) / STEP).ceil() * STEP, (r.max_y().max(old.max_y()) / STEP).ceil() * STEP);
-    Rect::new(left, top, right - left, bottom - top)
+/// A picture the app has, and when it was last shown, by the count of pictures drawn.
+struct Kept {
+    image: u32,
+    last: u64,
 }
 
 /// A figure on which the mouse's button is down.
@@ -373,9 +435,18 @@ struct Worker {
     host: Host,
     eyes: Box<dyn Eyes>,
     say: Box<dyn Fn(Event) + Send>,
+    /// What changed that the app did not ask for yet.
+    changes: Arc<Mutex<Changes>>,
+    /// Has somebody look where the windows are, who tells then.
+    ask: Box<dyn Fn() + Send>,
+    /// Says when the screen shows its next picture, while that matters, and whether it said so already.
+    beat: Option<platform::Beat>,
+    frame_waits: Arc<AtomicBool>,
     on: Vec<String>,
     lang: Lang,
     area: Option<Area>,
+    /// Pixels per point of the screen, in bits, for those who make the pictures fit it.
+    scale: Arc<AtomicU32>,
     away: bool,
     windows: Vec<Window>,
     /// When each of the windows on their way was last seen to move.
@@ -388,23 +459,33 @@ struct Worker {
     busy: Option<Rect>,
     figures: HashMap<u64, Shown>,
     pressed: Option<Pressed>,
-    /// When they were last drawn.
+    /// When they were last drawn, and how often they were; and how many pictures there ever were.
     drawn: Instant,
+    draws: u64,
+    images: u32,
+    /// Somebody looks where the windows are; and whether that is known yet.
+    looking: bool,
+    looked: bool,
     next_look: Instant,
     next_area: Instant,
     next_plugins: Instant,
 }
 
 impl Worker {
-    fn new(host: Host, eyes: Box<dyn Eyes>, say: Box<dyn Fn(Event) + Send>) -> Self {
+    fn new(host: Host, eyes: Box<dyn Eyes>, say: Box<dyn Fn(Event) + Send>, changes: Arc<Mutex<Changes>>, ask: Box<dyn Fn() + Send>) -> Self {
         let now = Instant::now();
         Self {
             host,
             eyes,
             say,
+            changes,
+            ask,
+            beat: None,
+            frame_waits: Arc::default(),
             on: Vec::new(),
             lang: Lang::En,
             area: None,
+            scale: Arc::default(),
             away: false,
             windows: Vec::new(),
             moved: HashMap::new(),
@@ -416,6 +497,10 @@ impl Worker {
             figures: HashMap::new(),
             pressed: None,
             drawn: now,
+            draws: 0,
+            images: 0,
+            looking: false,
+            looked: false,
             next_look: now,
             next_area: now,
             next_plugins: now,
@@ -428,13 +513,34 @@ impl Worker {
                 Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
+            let now = Instant::now();
+            // In step with the screen nothing is drawn in between.
+            let mut draws = !self.in_step(now);
             match told {
                 Ok(Told::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(told) => self.hear(told, Instant::now()),
+                Ok(Told::Frame) => {
+                    self.frame_waits.store(false, Ordering::Release);
+                    draws = now >= self.drawn + LEAST;
+                }
+                Ok(told) => self.hear(told, now),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.turn(Instant::now());
+            self.turn(Instant::now(), draws);
+            let moves = self.moves(Instant::now());
+            if let Some(beat) = &mut self.beat {
+                beat.run(moves);
+            }
         }
+    }
+
+    /// Whether something moves that is seen.
+    fn moves(&self, now: Instant) -> bool {
+        self.host.stage().is_some() && self.host.flows(now)
+    }
+
+    /// Whether the screen says when to draw. It is not waited for for long.
+    fn in_step(&self, now: Instant) -> bool {
+        self.beat.as_ref().is_some_and(|b| b.runs()) && self.moves(now) && now < self.drawn + 3 * FRAME
     }
 
     /// When there is something to do next. None if nothing is turned on, and there is not until that changes.
@@ -442,13 +548,16 @@ impl Worker {
         if self.on.is_empty() {
             return None;
         }
+        if self.area.is_none() {
+            return Some(self.next_area);
+        }
         let mut at = self.next_plugins;
         if self.host.any() {
-            at = at.min(self.next_look);
+            at = at.min(self.next_look).min(self.next_area);
         }
         if self.host.any() && self.host.stage().is_some() {
             if self.host.flows(now) {
-                at = at.min(self.drawn + FRAME);
+                at = at.min(self.drawn + if self.in_step(now) { 3 * FRAME } else { FRAME });
             } else if let Some(due) = self.host.due() {
                 at = at.min(due);
             }
@@ -461,7 +570,7 @@ impl Worker {
 
     /// Whether the pointer is near a figure.
     fn is_near(&self) -> bool {
-        self.figures.values().any(|f| (f.at.0 - self.pointer.0).hypot(f.at.1 - self.pointer.1) < NEAR)
+        self.figures.values().any(|f| (f.figure.at.0 - self.pointer.0).hypot(f.figure.at.1 - self.pointer.1) < NEAR)
     }
 
     fn hear(&mut self, told: Told, now: Instant) {
@@ -474,6 +583,13 @@ impl Worker {
             }
             Told::Area(area) => {
                 if area != self.area {
+                    let scale = |a: Option<Area>| a.map(|a| a.scale);
+                    if scale(area).is_some() && scale(area) != scale(self.area) {
+                        // The plugins start, or start anew: their pictures are made to fit the screen.
+                        self.scale.store(scale(area).unwrap_or(1.0).to_bits(), Ordering::Relaxed);
+                        self.host.look(&[], self.lang);
+                        self.next_plugins = now;
+                    }
                     self.area = area;
                     self.tell_stage();
                 }
@@ -507,7 +623,8 @@ impl Worker {
             Told::Heard(run, what) => {
                 self.host.heard(run, what);
             }
-            Told::Stop => {}
+            Told::Seen(windows) => self.sees(windows, now),
+            Told::Frame | Told::Stop => {}
         }
     }
 
@@ -516,7 +633,7 @@ impl Worker {
         if what == Mouse::Down {
             // By the time this is heard it may have gone on a little from under the pointer.
             let picture = self.host.at(at, now).filter(|(whose, _)| *whose == id).map(|(_, picture)| picture);
-            let first = || self.figures.get(&id).and_then(|f| f.made.of.first()).map(|p| p.0.clone());
+            let first = || self.host.apart(now).into_iter().find(|(whose, _)| *whose == id)?.1.first().map(|l| l.name.to_string());
             let Some((picture, foot)) = picture.or_else(first).zip(self.host.foot(id, now)) else { return };
             self.pressed = Some(Pressed { id, picture, from: at, foot, held: false });
             return;
@@ -543,30 +660,35 @@ impl Worker {
         self.area.map(|a| (x - a.free.x, y - a.free.y))
     }
 
-    fn turn(&mut self, now: Instant) {
-        if now >= self.next_plugins {
-            self.next_plugins = now + PLUGINS;
-            self.host.look(&self.on, self.lang);
-        }
-        if self.host.any() {
-            if now >= self.next_look {
-                self.look(now);
-            }
-            self.point(now);
-        }
-        self.draw(now);
-    }
-
-    /// Looks where the windows are, and whether anybody sees them.
-    fn look(&mut self, now: Instant) {
-        if now >= self.next_area {
+    /// Does what is due at `now`; the figures are drawn only if it `draws`.
+    fn turn(&mut self, now: Instant, draws: bool) {
+        if !self.on.is_empty() && now >= self.next_area {
             self.next_area = now + AREA;
             (self.say)(Event::Area);
         }
-        self.away = self.eyes.away();
-        self.next_look = now + if self.away { LOOK_AWAY } else { LOOK };
-        if !self.away {
-            let windows = self.eyes.windows();
+        // None starts before it is known how large the screen is.
+        if now >= self.next_plugins && (self.area.is_some() || self.on.is_empty()) {
+            self.next_plugins = now + PLUGINS;
+            self.host.look(&self.on, self.lang);
+        }
+        if self.host.any() && now >= self.next_look {
+            self.next_look = now + if self.away { LOOK_AWAY } else { LOOK };
+            if !std::mem::replace(&mut self.looking, true) {
+                (self.ask)();
+            }
+        }
+        if draws {
+            if self.host.any() {
+                self.point(now);
+            }
+            self.draw(now);
+        }
+    }
+
+    /// Where the windows are now; None while nobody sees them.
+    fn sees(&mut self, windows: Option<Vec<Window>>, now: Instant) {
+        (self.looking, self.looked, self.away) = (false, true, windows.is_none());
+        if let Some(windows) = windows {
             for w in &windows {
                 if self.windows.iter().any(|o| o.id == w.id && o.rect != w.rect) {
                     self.moved.insert(w.id, now);
@@ -588,7 +710,7 @@ impl Worker {
         }
         let known = self.busy.is_some_and(|b| off((b.mid_x(), b.mid_y())) < AT_WORK.1 / 2.0);
         // On a figure it is there for that.
-        if now >= self.rests.1 + RESTS && !known && !self.figures.values().any(|f| f.solid) {
+        if now >= self.rests.1 + RESTS && !known && !self.figures.values().any(|f| f.figure.solid) {
             self.busy = Some(Rect::new(self.pointer.0 - AT_WORK.0 / 2.0, self.pointer.1 - AT_WORK.1 / 2.0, AT_WORK.0, AT_WORK.1));
             self.tell_stage();
         }
@@ -598,15 +720,16 @@ impl Worker {
     fn tell_stage(&mut self) {
         let moving = self.moved.keys().copied().collect();
         let scene = |area| Scene { area, windows: &self.windows, moving: &moving, told: &self.told, busy: self.busy }.stage();
-        let stage = self.area.filter(|_| !self.away).and_then(scene);
+        let stage = self.area.filter(|_| self.looked && !self.away).and_then(scene);
         self.host.set_stage(stage);
     }
 
     /// Has the figures be as they are to be at `now`.
     fn draw(&mut self, now: Instant) {
         self.drawn = now;
+        self.draws += 1;
         let pointed = self.on_stage(self.pointer).and_then(|at| self.host.at(at, now)).map(|(id, _)| id);
-        let mut there = HashSet::new();
+        let (mut there, mut new) = (HashSet::new(), Changes::default());
         let area = self.area.filter(|_| self.host.stage().is_some());
         for (area, (id, laid)) in area.iter().flat_map(|a| self.host.apart(now).into_iter().map(move |f| (a, f))) {
             let Some(foot) = laid.first().map(|l| l.at) else { continue };
@@ -615,31 +738,58 @@ impl Worker {
             let at = (area.free.x + whole(foot.0), area.free.y + whole(foot.1));
             // With the button down on it, it hears of the mouse until that is up again.
             let solid = pointed == Some(id) || self.pressed.as_ref().is_some_and(|p| p.id == id);
-            let (made, old) = (Made::of(&laid, foot), self.figures.get(&id));
-            let (reach, picture) = match old.filter(|o| o.made == made) {
-                Some(o) => (o.reach, None),
+            let (made, last) = (Made::of(&laid, foot, area.scale), self.draws);
+            let known = self.figures.get_mut(&id).and_then(|f| f.images.get_mut(&made));
+            let image = match known {
+                Some(k) => {
+                    k.last = last;
+                    k.image
+                }
                 None => {
                     let Some((drawn, (left, top))) = render::figure(&laid, foot, area.scale) else { continue };
                     let (width, height) = (drawn.width(), drawn.height());
                     let [x, y, w, h] = [left as f32, top as f32, width as f32, height as f32].map(|v| v / area.scale);
-                    let rect = Rect::new(x, y, w, h);
-                    (wider(old.map(|o| o.reach), &rect), Some(Picture { rgba: drawn.take(), width, height, rect }))
+                    self.images += 1;
+                    new.images.push(Image { id: self.images, rgba: drawn.take(), width, height, rect: Rect::new(x, y, w, h) });
+                    self.images
                 }
             };
             there.insert(id);
-            if picture.is_some() || old.is_none_or(|o| (o.at, o.solid) != (at, solid)) {
-                (self.say)(Event::Figure(Figure { id, at, reach, picture, solid }));
-                self.figures.insert(id, Shown { at, reach, made, solid });
+            let figure = Figure { id, at, image, solid };
+            let shown = self.figures.entry(id).or_insert_with(|| {
+                new.figures.push(figure.clone());
+                Shown { figure: figure.clone(), images: HashMap::new() }
+            });
+            if shown.figure != figure {
+                new.figures.push(figure.clone());
+                shown.figure = figure;
+            }
+            shown.images.entry(made).or_insert(Kept { image, last });
+            if shown.images.len() > KEPT {
+                // The one not shown for the longest time.
+                let oldest = shown.images.iter().min_by_key(|(_, k)| k.last).map(|(made, _)| made.clone());
+                new.dropped.extend(oldest.and_then(|made| shown.images.remove(&made)).map(|k| k.image));
             }
         }
-        self.figures.retain(|id, _| {
+        self.figures.retain(|id, shown| {
             if !there.contains(id) {
-                (self.say)(Event::Gone(*id));
+                new.gone.push(*id);
+                new.dropped.extend(shown.images.values().map(|k| k.image));
             }
             there.contains(id)
         });
         self.pressed.take_if(|p| !there.contains(&p.id));
         self.host.shown(now);
+        if !new.is_empty() {
+            let waiting = self.changes.lock().map(|mut c| {
+                let waiting = !c.is_empty();
+                c.add(new);
+                waiting
+            });
+            if waiting.is_ok_and(|w| !w) {
+                (self.say)(Event::Changed);
+            }
+        }
     }
 }
 

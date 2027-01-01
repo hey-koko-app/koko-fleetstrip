@@ -16,6 +16,8 @@ pub struct Sprite {
     width: f32,
     /// The point of it, in units from its top left corner, that comes to where it is put.
     foot: (f32, f32),
+    /// Its one copy is for so many pixels per unit, with its foot between two pixels: see `fitted`.
+    fitted: Option<f32>,
 }
 
 impl Sprite {
@@ -33,7 +35,24 @@ impl Sprite {
         while let Some(half) = sizes.last().filter(|p| p.width().min(p.height()) >= 16).and_then(halved) {
             sizes.push(half);
         }
-        Ok(Self { sizes, width, foot })
+        Ok(Self { sizes, width, foot, fitted: None })
+    }
+
+    /// The same for a picture of `scale` pixels per unit only: `figure` lays it down then without drawing it anew.
+    pub fn fitted(self, scale: f32) -> Self {
+        let (height, foot) = (self.area((0.0, 0.0), false, 1.0).h, self.foot);
+        // How far it reaches from its foot, in pixels.
+        let [left, top] = [foot.0, foot.1].map(|v| (v * scale).ceil() + 1.0);
+        let [right, bottom] = [self.width - foot.0, height - foot.1].map(|v| (v * scale).ceil() + 1.0);
+        let (w, h) = (left + right, top + bottom);
+        let size = 1.0..=2.0 * LARGEST as f32;
+        if !size.contains(&w) || !size.contains(&h) {
+            return self;
+        }
+        let Some(mut one) = Pixmap::new(w as u32, h as u32) else { return self };
+        let (picture, place) = self.placed((left, top), false, 1.0, scale);
+        one.draw_pixmap(0, 0, picture.as_ref(), &PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() }, place, None);
+        Self { sizes: vec![one], width: w / scale, foot: (left / scale, top / scale), fitted: Some(scale) }
     }
 
     /// Whether there is something of it at `point` while its foot is at `place`,
@@ -103,6 +122,13 @@ pub fn figure(all: &[Laid], from: (f32, f32), scale: f32) -> Option<(Pixmap, (i3
     let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
     for l in all {
         let (x, y) = near(l);
+        if l.sprite.fitted == Some(scale) && l.tall == 1.0 && l.behind.is_empty() {
+            let one = &l.sprite.sizes[0];
+            let foot = (l.sprite.foot.0 * scale).round();
+            let (dx, dy) = ((x * scale - left).round() - if l.flip { one.width() as f32 - foot } else { foot }, (y * scale - top).round() - (l.sprite.foot.1 * scale).round());
+            lay(&mut picture, one, (dx as i32, dy as i32), l.flip);
+            continue;
+        }
         let (sprite, place) = l.sprite.placed((x * scale - left, y * scale - top), l.flip, l.tall, scale);
         if l.behind.is_empty() {
             picture.draw_pixmap(0, 0, sprite.as_ref(), &paint, place, None);
@@ -119,6 +145,26 @@ pub fn figure(all: &[Laid], from: (f32, f32), scale: f32) -> Option<(Pixmap, (i3
         picture.draw_pixmap(0, 0, one.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
     }
     Some((picture, (left as i32, top as i32)))
+}
+
+/// Lays `one` on a picture, pixel by pixel, its top left corner at `at`, or turned round left to right.
+fn lay(picture: &mut Pixmap, one: &Pixmap, at: (i32, i32), flip: bool) {
+    let (w, h, wide) = (picture.width() as i32, picture.height() as i32, one.width() as i32);
+    let (row, from) = (w as usize * 4, one.data());
+    let columns = (-at.0).max(0)..(w - at.0).min(wide);
+    for y in (-at.1).max(0)..(h - at.1).min(one.height() as i32) {
+        let to = &mut picture.data_mut()[(y + at.1) as usize * row..][..row];
+        for x in columns.clone() {
+            let column = if flip { wide - 1 - x } else { x };
+            let n = ((y * wide + column) * 4) as usize;
+            let (s, d) = (&from[n..n + 4], &mut to[((x + at.0) * 4) as usize..][..4]);
+            match (s[3], d[3]) {
+                (0, _) => {}
+                (255, _) | (_, 0) => d.copy_from_slice(s),
+                (a, _) => d.iter_mut().zip(s).for_each(|(d, s)| *d = (*s as u32 + (*d as u32 * (255 - a as u32) + 127) / 255).min(255) as u8),
+            }
+        }
+    }
 }
 
 /// Half as large, each pixel the average of four.
@@ -401,6 +447,21 @@ mod tests {
             // Nothing of it where a card is that it is behind.
             let half = [laid((500.0, 300.0), false, 1.0, &[Rect::new(500.0, 200.0, 90.0, 200.0)])];
             assert_eq!([at(&half, 495.0, 295.0), at(&half, 505.0, 295.0)], [[255, 0, 255], [0, 0, 0]]);
+        }
+        // One fitted is laid down the same way, but for its edges where it was between two pixels.
+        for scale in [1.0, 1.5, 2.0] {
+            let (a, b) = (self::flag(), self::flag().fitted(scale));
+            for (x, flip, tall) in [(50.0, false, 1.0), (50.3, true, 1.0), (49.8, false, 1.25)] {
+                let at = |sprite: &Sprite, dx: f32, dy: f32| {
+                    let all = [Laid { sprite, name: "flag", at: (x, 30.0), flip, tall, behind: Vec::new() }, Laid { sprite, name: "flag", at: (x + 14.0, 32.0), flip, tall, behind: Vec::new() }];
+                    let (p, (left, top)) = figure(&all, (50.0, 30.0), scale).unwrap();
+                    p.pixel(((dx * scale) as i32 - left) as u32, ((dy * scale) as i32 - top) as u32).map(|p| (p.red(), p.blue(), p.alpha()))
+                };
+                for (dx, dy) in [(-7.0, -5.0), (-3.0, -3.0), (2.0, -5.0), (7.0, -5.0), (12.0, -2.0), (20.0, -4.0), (-2.0, 1.0)] {
+                    assert_eq!(at(&a, dx, dy), at(&b, dx, dy), "at {scale}, {x} {flip} {tall}: ({dx}, {dy})");
+                }
+            }
+            assert!(b.is_at((45.0, 35.0), (50.0, 40.0), false, 1.0) && !b.is_at((45.0, 41.5), (50.0, 40.0), false, 1.0) && !b.is_at((37.0, 35.0), (50.0, 40.0), false, 1.0));
         }
         assert!(figure(&[], (0.0, 0.0), 1.0).is_none() && figure(&[laid((f32::NAN, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());
         assert!(figure(&[laid((0.0, 0.0), false, 1.0, &[]), laid((1e9, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());

@@ -777,8 +777,11 @@ pub fn run(#[cfg(target_os = "linux")] mut running: Running) -> ! {
                 }
             }
             Event::UserEvent(UserEvent::Roam(e)) => match e {
-                roam::Event::Figure(f) => figures.show(f),
-                roam::Event::Gone(id) => figures.remove(id),
+                roam::Event::Changed => {
+                    if let Some(r) = &roam {
+                        figures.show(r.changes());
+                    }
+                }
                 roam::Event::Area => {
                     if let Some(r) = &roam {
                         r.set_area(figures.area());

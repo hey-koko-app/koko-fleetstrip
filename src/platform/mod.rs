@@ -66,7 +66,7 @@ pub fn collection_index_where(path: &std::path::Path, wanted: impl Fn(&str) -> b
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::figures::{Figures, pointer, windows_on_screen};
+pub use macos::figures::{Beat, Figures, be_on_time, pointer, windows_on_screen};
 #[cfg(target_os = "macos")]
 pub use macos::floating::FloatingWindow;
 #[cfg(target_os = "macos")]
@@ -101,7 +101,7 @@ mod previews;
 mod other;
 #[cfg(not(target_os = "macos"))]
 pub use other::{
-    Figures, edit_keys, keep_awake, line_of, pointer, roams, watch_screen_saver, windows_on_screen,
+    Beat, Figures, be_on_time, edit_keys, keep_awake, line_of, pointer, roams, watch_screen_saver, windows_on_screen,
 };
 
 #[cfg(target_os = "linux")]

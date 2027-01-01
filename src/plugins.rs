@@ -465,7 +465,7 @@ impl Film {
     fn glide(&self, now: Instant) -> (f32, f32) {
         /// Steps further apart than this, or that far from each other, are no movement.
         const LONG: u64 = 130;
-        const FAR: f32 = 80.0;
+        const FAR: f32 = 130.0;
         let Some(i) = self.step(now) else { return (0.0, 0.0) };
         let foot = |i: usize| self.steps.get(i).and_then(|s| Some((s.at, s.show.first()?)));
         let (Some((from, a)), Some((to, b))) = (foot(i), foot(i + 1)) else { return (0.0, 0.0) };

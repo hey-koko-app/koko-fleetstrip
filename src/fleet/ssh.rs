@@ -132,10 +132,10 @@ impl Client {
         all
     }
 
-    /// The machines, or None while none of them answers.
+    /// The machines, also while none of them answers; None when none are listed.
     pub fn fleet(&self) -> Option<Fleet> {
         let units: Vec<Unit> = self.states().into_iter().map(|(_, s)| s.unit).collect();
-        units.iter().any(|u| u.online).then_some(Fleet { units })
+        (!units.is_empty()).then_some(Fleet { units })
     }
 
     /// (online, total), or None until a first connection has ended one way or the other.
@@ -971,6 +971,21 @@ mod tests {
         @@models 8080
         {\"object\":\"list\",\"data\":[{\"id\":\"org/DeepSeek-V4.1-Flash\"}]}
     ";
+
+    #[test]
+    fn machines_that_do_not_answer_are_still_the_fleet() {
+        let client = Client::new();
+        assert!(client.fleet().is_none());
+        // As `Link::start` has it, but reading nothing.
+        let m = machine(Os::Linux, &[]);
+        let state = State { unit: offline(&m, false), readings: 0, settled: false, error: None };
+        let shared = Arc::new(Shared { stop: AtomicBool::new(false), child: Mutex::new(None), states: vec![Mutex::new(state)] });
+        lock(&client.links).push(Link { machines: vec![m.clone()], shared: shared.clone() });
+        mark_offline(&m, &shared.states[0], "no route to host".into());
+        let fleet = client.fleet().unwrap();
+        assert_eq!((fleet.units.len(), fleet.online_count(), fleet.units[0].name.as_str()), (1, 0, "DGX-Spark0"));
+        assert_eq!(format!("{:.0}", fleet.power()), "0");
+    }
 
     #[test]
     fn reads_a_spark() {

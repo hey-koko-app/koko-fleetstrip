@@ -84,7 +84,8 @@ impl Fleet {
 
     /// Sum of each machine's whole-machine power (its GPU power where that is all we know).
     pub fn power(&self) -> f64 {
-        self.units.iter().filter_map(Unit::power).sum()
+        // From 0.0: the sum of no numbers is -0.0, which shows as -0.
+        self.units.iter().filter_map(Unit::power).fold(0.0, |a, b| a + b)
     }
 
     pub fn llm(&self) -> impl Iterator<Item = &Llm> {

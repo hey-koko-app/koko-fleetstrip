@@ -251,8 +251,9 @@ The settings for single widgets are with each widget below.
 ## The fleet
 
 FleetStrip reads each machine itself over SSH, so nothing else needs to run.
-When no machine is listed or none answers, the Fleet desktop gives way to This
-Mac (see [Desktops](#desktops)).
+While no machine is listed, the Fleet desktop gives way to Local (see
+[Desktops](#desktops)). Machines that are listed but do not answer are shown as
+offline; the desktop stays as it is.
 
 Add one `[[machines]]` table per machine:
 
@@ -345,10 +346,11 @@ one for a folder of photos.
   full turn before the next comes. Desktops do not take turns while a layout
   is edited, nor while the screen is locked; once it is unlocked, the desktop
   on show gets a full turn.
-- **When no machine answers**, a desktop can give way to another: Fleet gives
-  way to Local, as FleetStrip always did, and comes back by itself when the
-  machines do. The Desktop submenu says when this happens. Choose it for any
-  desktop while editing, under **Desktop ▸ When No Machine Answers, Show**.
+- **When no machines are listed**, a desktop can give way to another: Fleet
+  gives way to Local until you list a machine. The Desktop submenu says when
+  this happens. Choose it for any desktop while editing, under **Desktop ▸ When
+  No Machines Are Listed, Show**. Machines that are listed but do not answer
+  never change the desktop.
 - **Add** one with **Desktop ▸ New Desktop…** in the menu: it starts empty and
   opens in the editor, with the window to add widgets beside it.
 - **Copy, rename, remove and reorder** desktops while editing a layout, in the
@@ -443,7 +445,7 @@ widgets keep reading for five minutes, so that coming back finds them ready;
 pictures and videos stop at once, and go on where they were when you come
 back. On a desktop that was not shown for longer, figures take a few seconds to
 arrive. This Mac's own readings and the machines of the fleet are read all the
-time: they are cheap, and whether the machines answer decides what is shown.
+time: they are cheap.
 
 ### Layouts in the settings file
 
@@ -455,7 +457,7 @@ current_desktop = "Markets"  # the desktop chosen
 
 [[desktops]]
 name = "Markets"
-fallback = "Local"           # shown instead while no machine answers; left out, none
+fallback = "Local"           # shown instead while no machines are listed; left out, none
                              # preset = "fleet" or "alone": the layout of pictures not written
 
 [[desktops.strip]]           # strip, standing or square; panels.12x4 for a panel of 12 x 4 cells

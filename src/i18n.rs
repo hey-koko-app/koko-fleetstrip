@@ -519,7 +519,7 @@ pub struct Strings {
     pub desktop: &'static str,
     pub previous_desktop: &'static str,
     pub next_desktop: &'static str,
-    /// The desktop chosen falls back to this one while no machine answers.
+    /// The desktop chosen falls back to this one while no machines are listed.
     pub desktop_falling_back: fn(&str) -> String,
     pub new_desktop: &'static str,
     /// Desktops taking turns: how often ("Off", "Every 5 Minutes").
@@ -539,7 +539,7 @@ pub struct Strings {
     pub delete_desktop: &'static str,
     pub move_desktop_left: &'static str,
     pub move_desktop_right: &'static str,
-    /// The submenu for the desktop shown while no machine answers, and its choice of none.
+    /// The submenu for the desktop shown while no machines are listed, and its choice of none.
     pub desktop_fallback: &'static str,
     pub desktop_fallback_none: &'static str,
     pub desktop_name_title: &'static str,
@@ -1013,7 +1013,7 @@ pub static EN: Strings = Strings {
     machines_connecting: "Machines: connecting…",
     machines_online: |on, all| match (on, all) {
         (_, 0) => format!("Machines: none listed (showing {THIS} only)"),
-        (0, _) => format!("Machines: none reachable (showing {THIS} only)"),
+        (0, _) => "Machines: none reachable".to_string(),
         _ => format!("Machines: {on}/{all} online"),
     },
     settings: "Settings…",
@@ -1182,7 +1182,7 @@ pub static EN: Strings = Strings {
     desktop: "Desktop",
     previous_desktop: "Previous Desktop",
     next_desktop: "Next Desktop",
-    desktop_falling_back: |n| format!("Showing “{n}”: no machine answers"),
+    desktop_falling_back: |n| format!("Showing “{n}”: no machines listed"),
     new_desktop: "New Desktop…",
     rotation: "Take turns",
     rotation_every: |m| if m == 0 { "Off".into() } else { format!("Every {m} Minutes") },
@@ -1196,7 +1196,7 @@ pub static EN: Strings = Strings {
     delete_desktop: "Delete Desktop…",
     move_desktop_left: "Move Left",
     move_desktop_right: "Move Right",
-    desktop_fallback: "When No Machine Answers, Show",
+    desktop_fallback: "When No Machines Are Listed, Show",
     desktop_fallback_none: "This Desktop",
     desktop_name_title: "Desktop Name",
     new_desktop_message: "A name for the new desktop. It starts empty: right-click a free cell to add widgets.",
@@ -1557,7 +1557,7 @@ pub static ZH_HANS: Strings = Strings {
     machines_connecting: "机器：正在连接…",
     machines_online: |on, all| match (on, all) {
         (_, 0) => "机器：未设置（全屏显示本机）".to_string(),
-        (0, _) => "机器：都连不上（全屏显示本机）".to_string(),
+        (0, _) => "机器：都连不上".to_string(),
         _ => format!("机器：{on}/{all} 台在线"),
     },
     settings: "设置…",
@@ -1723,7 +1723,7 @@ pub static ZH_HANS: Strings = Strings {
     desktop: "桌面",
     previous_desktop: "上一个桌面",
     next_desktop: "下一个桌面",
-    desktop_falling_back: |n| format!("暂时显示“{n}”：机器都连不上"),
+    desktop_falling_back: |n| format!("正在显示“{n}”：还没有设置机器"),
     new_desktop: "新建桌面…",
     rotation: "自动轮换",
     rotation_every: |m| if m == 0 { "关闭".into() } else { format!("每 {m} 分钟") },
@@ -1737,7 +1737,7 @@ pub static ZH_HANS: Strings = Strings {
     delete_desktop: "删除桌面…",
     move_desktop_left: "左移",
     move_desktop_right: "右移",
-    desktop_fallback: "机器都连不上时显示",
+    desktop_fallback: "没有设置机器时显示",
     desktop_fallback_none: "不切换",
     desktop_name_title: "桌面名称",
     new_desktop_message: "给新桌面起个名字。新桌面是空的：在空格子上右键添加小组件。",
@@ -2095,7 +2095,7 @@ pub static ZH_HANT: Strings = Strings {
     machines_connecting: "機器：正在連線…",
     machines_online: |on, all| match (on, all) {
         (_, 0) => "機器：未設定（全螢幕顯示本機）".to_string(),
-        (0, _) => "機器：都連不上（全螢幕顯示本機）".to_string(),
+        (0, _) => "機器：都連不上".to_string(),
         _ => format!("機器：{on}/{all} 台線上"),
     },
     settings: "設定…",
@@ -2261,7 +2261,7 @@ pub static ZH_HANT: Strings = Strings {
     desktop: "桌面",
     previous_desktop: "上一個桌面",
     next_desktop: "下一個桌面",
-    desktop_falling_back: |n| format!("暫時顯示「{n}」：機器都連不上"),
+    desktop_falling_back: |n| format!("正在顯示「{n}」：還沒有設定機器"),
     new_desktop: "新增桌面…",
     rotation: "自動輪換",
     rotation_every: |m| if m == 0 { "關閉".into() } else { format!("每 {m} 分鐘") },
@@ -2275,7 +2275,7 @@ pub static ZH_HANT: Strings = Strings {
     delete_desktop: "刪除桌面…",
     move_desktop_left: "左移",
     move_desktop_right: "右移",
-    desktop_fallback: "機器都連不上時顯示",
+    desktop_fallback: "沒有設定機器時顯示",
     desktop_fallback_none: "不切換",
     desktop_name_title: "桌面名稱",
     new_desktop_message: "給新桌面取個名字。新桌面是空的：在空格子上按右鍵新增小工具。",

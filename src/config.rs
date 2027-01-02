@@ -720,7 +720,7 @@ const HEADER: &str = "\
 # [[desktops]]  one table per desktop, in their order; written by the menu's Edit Layout….
 #               Left out: FleetStrip's own two, Fleet and Local.
 # name      its name
-# fallback  the desktop shown instead while no machine answers; left out, none
+# fallback  the desktop shown instead while no machines are listed; left out, none
 # preset    the built-in layouts of its pictures not changed: fleet or alone; left out, empty
 # rotate    false to sit out when desktops take turns; left out, it takes its turn
 #
@@ -765,7 +765,7 @@ pub fn choose_desktop(path: &std::path::Path, word: Option<&str>) -> Result<(Vec
     let names: Vec<String> = desktops.iter().map(|d| d.name.clone()).collect();
     let mut chosen = desktop::find(&desktops, &settings.current_desktop);
     if let Some(word) = word {
-        // Whether machines answer only the one running knows; none can if none are listed.
+        // As the one running has it: a fallback shows only while no machines are listed.
         let to = desktop::asked(&desktops, chosen, word, !settings.machines.is_empty());
         chosen = to.ok_or_else(|| format!("no desktop is called '{word}'; there are: {}", names.join(", ")))?;
         if settings.current_desktop != names[chosen] {

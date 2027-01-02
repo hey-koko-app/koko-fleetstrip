@@ -285,7 +285,7 @@ enum Action {
     DeleteDesktop,
     /// Moves the desktop edited one place earlier (-1) or later (1).
     MoveDesktop(i32),
-    /// The desktop shown while no machine answers, by place; None for none.
+    /// The desktop shown while no machines are listed, by place; None for none.
     Fallback(Option<usize>),
     /// Fits the picture's layout from another panel's, and has it follow that.
     Follow,

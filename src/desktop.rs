@@ -1,7 +1,7 @@
 //! Desktops: named sets of layouts, one for each picture, shown one at a time
 //! and switched between as a whole. FleetStrip comes with two: the fleet, and
 //! this machine alone, which the fleet's desktop falls back to while no
-//! machine answers. The user can add, copy, rename, remove and reorder them,
+//! machines are listed. The user can add, copy, rename, remove and reorder them,
 //! and have those they choose take turns on show.
 
 use crate::layout::{self, Board, Layouts, Placed, Preset};
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Desktop {
     pub name: String,
-    /// The desktop shown instead while no machine of the fleet answers; empty for none.
+    /// The desktop shown instead while no machines are listed; empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fallback: String,
     /// The built-in layouts it has until they are changed.
@@ -151,12 +151,13 @@ pub fn find(desktops: &[Desktop], name: &str) -> usize {
     desktops.iter().position(|d| d.name == name).unwrap_or(0)
 }
 
-/// The desktop shown while `current` is chosen: its fallback, while no machine
-/// answers and it has one; otherwise itself. Only one step: a fallback's own
+/// The desktop shown while `current` is chosen: its fallback, while no machines
+/// are listed and it has one; otherwise itself. Machines that are listed but do
+/// not answer change nothing: their widgets say so. Only one step: a fallback's own
 /// fallback is not followed.
-pub fn shown(desktops: &[Desktop], current: usize, fleet_answers: bool) -> usize {
+pub fn shown(desktops: &[Desktop], current: usize, fleet_listed: bool) -> usize {
     let Some(d) = desktops.get(current) else { return 0 };
-    if fleet_answers || d.fallback.is_empty() {
+    if fleet_listed || d.fallback.is_empty() {
         return current;
     }
     desktops.iter().position(|o| o.name == d.fallback).unwrap_or(current)
@@ -165,11 +166,11 @@ pub fn shown(desktops: &[Desktop], current: usize, fleet_answers: bool) -> usize
 /// The desktop to choose to go `by` steps from the one shown, `from`: the next
 /// one that shows something else, passing over those that would fall back to
 /// what is shown now. `from` itself if every one would.
-pub fn step(desktops: &[Desktop], from: usize, by: i32, fleet_answers: bool) -> usize {
+pub fn step(desktops: &[Desktop], from: usize, by: i32, fleet_listed: bool) -> usize {
     let n = desktops.len() as i64;
     for k in 1..n {
         let to = (from as i64 + by.signum() as i64 * k).rem_euclid(n) as usize;
-        if shown(desktops, to, fleet_answers) != from {
+        if shown(desktops, to, fleet_listed) != from {
             return to;
         }
     }
@@ -178,11 +179,11 @@ pub fn step(desktops: &[Desktop], from: usize, by: i32, fleet_answers: bool) -> 
 
 /// The desktop a word from the command line means: "next" or "previous" from
 /// `from`, or one by its name, letter case aside if none has it exactly.
-pub fn asked(desktops: &[Desktop], from: usize, word: &str, fleet_answers: bool) -> Option<usize> {
+pub fn asked(desktops: &[Desktop], from: usize, word: &str, fleet_listed: bool) -> Option<usize> {
     let named = |same: &dyn Fn(&str) -> bool| desktops.iter().position(|d| same(&d.name));
     match word {
-        "next" => Some(step(desktops, from, 1, fleet_answers)),
-        "previous" => Some(step(desktops, from, -1, fleet_answers)),
+        "next" => Some(step(desktops, from, 1, fleet_listed)),
+        "previous" => Some(step(desktops, from, -1, fleet_listed)),
         _ => named(&|n| n == word).or_else(|| named(&|n| n.to_lowercase() == word.to_lowercase())),
     }
 }
@@ -191,13 +192,13 @@ pub fn asked(desktops: &[Desktop], from: usize, word: &str, fleet_answers: bool)
 /// the next that takes turns and shows something other than what is shown
 /// now. None while the one chosen does not take turns itself, as when the
 /// user chose it to stay on, or when no other would show anything new.
-pub fn next_turn(desktops: &[Desktop], current: usize, fleet_answers: bool) -> Option<usize> {
+pub fn next_turn(desktops: &[Desktop], current: usize, fleet_listed: bool) -> Option<usize> {
     if !desktops.get(current)?.rotate {
         return None;
     }
-    let now = shown(desktops, current, fleet_answers);
+    let now = shown(desktops, current, fleet_listed);
     let n = desktops.len();
-    (1..n).map(|k| (current + k) % n).find(|&i| desktops[i].rotate && shown(desktops, i, fleet_answers) != now)
+    (1..n).map(|k| (current + k) % n).find(|&i| desktops[i].rotate && shown(desktops, i, fleet_listed) != now)
 }
 
 /// `name` if no other desktop than `skip` has it, else `name 2`, `name 3`…
@@ -299,7 +300,7 @@ pub fn shift(desktops: &mut [Desktop], index: usize, by: i32) -> usize {
     to as usize
 }
 
-/// Which desktop the one at `index` falls back to while no machine answers; None for none.
+/// Which desktop the one at `index` falls back to while no machines are listed; None for none.
 pub fn set_fallback(desktops: &mut [Desktop], index: usize, to: Option<usize>) {
     let name = to.filter(|&t| t != index).and_then(|t| desktops.get(t)).map(|d| d.name.clone()).unwrap_or_default();
     if let Some(d) = desktops.get_mut(index) {
@@ -380,7 +381,7 @@ mod tests {
         assert_eq!(next_turn(&d, 2, true), Some(0));
         // Chosen to stay on, it stays.
         assert_eq!(next_turn(&d, 3, true), None);
-        // With no machine answering the fleet's desktop shows This Mac, and This
+        // With no machines listed the fleet's desktop shows This Mac, and This
         // Mac itself, showing the same, is passed over.
         assert_eq!(next_turn(&d, 2, false), Some(0));
         assert_eq!(next_turn(&d, 0, false), Some(2));
@@ -450,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fleet_desktop_falls_back_while_no_machine_answers() {
+    fn the_fleet_desktop_falls_back_while_no_machines_are_listed() {
         let d = two();
         assert_eq!(shown(&d, 0, true), 0);
         assert_eq!(shown(&d, 0, false), 1);
@@ -470,9 +471,9 @@ mod tests {
         assert_eq!(step(&d, 0, 1, true), 1);
         assert_eq!(step(&d, 2, 1, true), 0);
         assert_eq!(step(&d, 0, -1, true), 2);
-        // No machine answers: Fleet would show This Mac, so from This Mac it is passed over.
+        // No machines listed: Fleet would show This Mac, so from This Mac it is passed over.
         assert_eq!(step(&d, 1, 1, false), 2);
-        // Onwards from Photos, Fleet is chosen, and shows This Mac until the machines answer.
+        // Onwards from Photos, Fleet is chosen, and shows This Mac until machines are listed.
         assert_eq!(step(&d, 2, 1, false), 0);
         assert_eq!(step(&d, 1, -1, false), 2);
         // Only Fleet and This Mac: nothing else to show.

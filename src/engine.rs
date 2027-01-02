@@ -1,6 +1,6 @@
 //! Once a second, on the full second: read, draw, send. Runs on its own thread.
 //! Draws the panel's picture and, while it is shown, the floating window's:
-//! the desktop chosen, or its fallback while no machine answers.
+//! the desktop chosen, or its fallback while no machines are listed.
 
 use crate::claude::{self, Session};
 use crate::claude_tokens;
@@ -567,8 +567,7 @@ const TOAST_FADE: Duration = Duration::from_millis(400);
 /// How long what a desktop's widgets need is read on after it is left, so
 /// that going back to it finds the weather and quotes ready.
 const LINGER: Duration = Duration::from_secs(300);
-/// Seconds after starting in which a change of desktop is not announced: the
-/// fleet first answers then.
+/// Seconds after starting in which a change of desktop is not announced.
 const SETTLING: u64 = 10;
 
 fn until_next_second() -> Duration {
@@ -627,7 +626,8 @@ struct Worker {
     llm_history: History,
     /// The machines as last read, for pictures drawn between seconds.
     machines_now: Option<Fleet>,
-    fleet_shown: Option<bool>,
+    /// Whether any machine answered when last looked at, for the log.
+    fleet_answered: Option<bool>,
     fleet: Option<(usize, usize)>,
     /// The floating window's canvas, with the picture and scale it was made for.
     window: Option<((Board, u32), Canvas)>,
@@ -638,8 +638,8 @@ struct Worker {
     edit_slide: screens::Slide,
     /// The desktops, as the settings have them.
     desktops: Vec<Desktop>,
-    /// Whether machines of the fleet answer, so a desktop shows rather than its fallback.
-    fleet_answers: bool,
+    /// Whether machines are listed, so a desktop shows rather than its fallback.
+    fleet_listed: bool,
     /// The desktop and the pictures on show when the feeds were last chosen.
     shown: (usize, Vec<Board>),
     /// The widgets on show then.
@@ -749,6 +749,7 @@ impl Worker {
         let store = Store::open();
         let machines = ssh::Client::new();
         machines.set(&store.current.machines);
+        let fleet_listed = machines.fleet().is_some();
         let canvas = Err("not made yet".into());
         let lang = store.current.language.resolve();
         let mut w = Self {
@@ -768,7 +769,7 @@ impl Worker {
             history: HashMap::new(),
             llm_history: History::new(300),
             machines_now: None,
-            fleet_shown: None,
+            fleet_answered: None,
             fleet: None,
             window: None,
             // Most Macs have a Retina screen; the window says otherwise once it is up.
@@ -776,7 +777,7 @@ impl Worker {
             edit: None,
             edit_slide: screens::Slide::default(),
             desktops: Vec::new(),
-            fleet_answers: false,
+            fleet_listed,
             shown: (0, Vec::new()),
             shown_widgets: Vec::new(),
             lingering: Vec::new(),
@@ -869,13 +870,13 @@ impl Worker {
         desktop::find(&self.desktops, &self.store.current.current_desktop)
     }
 
-    /// The desktop shown: the one chosen, or its fallback while no machine
-    /// answers; always the one chosen while a layout is edited.
+    /// The desktop shown: the one chosen, or its fallback while no machines
+    /// are listed; always the one chosen while a layout is edited.
     fn showing(&self) -> usize {
         if self.edit.is_some() {
             return self.current();
         }
-        desktop::shown(&self.desktops, self.current(), self.fleet_answers)
+        desktop::shown(&self.desktops, self.current(), self.fleet_listed)
     }
 
     fn shown_layouts(&self) -> (usize, Vec<Board>) {
@@ -894,7 +895,7 @@ impl Worker {
             Move::By(by) => {
                 // A step to the next desktop comes in from the right, to the one before from the left, also round the end.
                 self.slide_asked = Some(by.signum());
-                desktop::step(&self.desktops, self.showing(), by, self.fleet_answers)
+                desktop::step(&self.desktops, self.showing(), by, self.fleet_listed)
             }
         };
         let name = self.desktops[to].name.clone();
@@ -933,7 +934,7 @@ impl Worker {
         if !turn_comes(&mut self.next_turn, now, turn, locked) {
             return;
         }
-        if let Some(to) = desktop::next_turn(&self.desktops, self.current(), self.fleet_answers) {
+        if let Some(to) = desktop::next_turn(&self.desktops, self.current(), self.fleet_listed) {
             self.slide_asked = Some(1);
             self.switch(Move::To(to));
         }
@@ -1295,13 +1296,13 @@ impl Worker {
         }
         self.llm_history.add(fleet.as_ref().map_or(0.0, |f| f.llm().map(|l| l.generating).sum()));
         self.fleet = counts;
-        let shows_fleet = fleet.as_ref().is_some_and(|f| !f.units.is_empty());
-        if self.fleet_shown != Some(shows_fleet) {
-            eprintln!("FleetStrip: showing {}", if shows_fleet { "this computer and the fleet" } else { "this computer only" });
-            self.fleet_shown = Some(shows_fleet);
+        let answers = fleet.as_ref().is_some_and(|f| f.online_count() > 0);
+        if self.fleet_answered != Some(answers) {
+            eprintln!("FleetStrip: {}", if answers { "machines of the fleet answer" } else { "no machine of the fleet answers" });
+            self.fleet_answered = Some(answers);
         }
+        self.fleet_listed = fleet.is_some();
         self.machines_now = fleet;
-        self.fleet_answers = shows_fleet;
         self.note_switch();
         self.take_turns();
         if self.switched.is_some_and(|t| t.elapsed() > TOAST + 2 * self.frame_time()) {

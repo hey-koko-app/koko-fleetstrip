@@ -329,6 +329,7 @@ impl Figures {
             free: Rect::new(free.origin.x as f32, top as f32, free.size.width as f32, free.size.height as f32),
             screen: (all.size.width as f32, all.size.height as f32),
             scale: screen.backingScaleFactor() as f32,
+            dark: super::system_dark(),
         })
     }
 

@@ -45,6 +45,7 @@ plugins/my-plugin/
 | `api` | The version of the messages below: `1`. |
 | `program` | The program, a file in the folder. `.exe` may be left out. |
 | `screen` | `true` if it may be on the computer's own screen too; see below. May be left out. |
+| `edged` | `true` if its pictures have a white edge all round, as stickers have, and a dark line inside that. On the computer's own screen the edge is dark grey while the system is dark; on the strip it stays white. May be left out. |
 | `hears` | What it wants to hear of: `["replies", "clicks", "others", "drags", "rides"]`, some of them or none; may be left out. |
 
 FleetStrip starts the program in its folder and lets it go by closing its standard

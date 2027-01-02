@@ -1,10 +1,11 @@
 //! Small pictures laid over a finished picture and taken off it again, so that
 //! nothing under them is drawn anew while only they move.
 
-use super::{CORNER, Canvas, Rect};
+use super::{CORNER, Canvas, Rect, edge};
 use crate::spans::Spans;
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::Range;
 use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Transform};
 
 /// The widest and highest picture taken, in pixels.
@@ -20,6 +21,11 @@ pub struct Sprite {
     foot: (f32, f32),
     /// Its one copy is for so many pixels per unit, with its foot between two pixels: see `fitted`.
     fitted: Option<f32>,
+    /// It has a white edge all round, which is dark where windows are, if it is `fitted` for a screen.
+    edged: bool,
+    /// Whether that is dark now, and what is to change for the other.
+    dark: bool,
+    other: Option<Other>,
     /// Copies like that for the canvases it was put on, the last one used last.
     fits: RefCell<Vec<Fit>>,
 }
@@ -29,6 +35,37 @@ struct Fit {
     scale: f32,
     picture: Pixmap,
     foot: (i32, i32),
+}
+
+/// How a picture looks with its edge the other way, dark or light: the ranges of its bytes that differ, and what is in them then.
+struct Other {
+    at: Vec<Range<usize>>,
+    bytes: Vec<u8>,
+}
+
+impl Other {
+    /// What `then` has in other ways than `now`, which is as large.
+    fn of(now: &Pixmap, then: &Pixmap) -> Self {
+        let (mut at, mut bytes) = (Vec::<Range<usize>>::new(), Vec::new());
+        for (i, (_, b)) in now.data().chunks_exact(4).zip(then.data().chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b) {
+            match at.last_mut().filter(|r| r.end == 4 * i) {
+                Some(r) => r.end += 4,
+                None => at.push(4 * i..4 * i + 4),
+            }
+            bytes.extend_from_slice(b);
+        }
+        Self { at, bytes }
+    }
+
+    /// Puts that into the picture, and keeps what was there.
+    fn swap(&mut self, picture: &mut Pixmap) {
+        let mut rest = &mut self.bytes[..];
+        for r in &self.at {
+            let (one, more) = rest.split_at_mut(r.len());
+            picture.data_mut()[r.clone()].swap_with_slice(one);
+            rest = more;
+        }
+    }
 }
 
 /// For so many canvases of different scales copies are kept: the panel's and the floating window's.
@@ -45,11 +82,16 @@ impl Sprite {
         if !(width.is_finite() && width > 0.0 && foot.0.is_finite() && foot.1.is_finite()) {
             return Err("no size to show it at".into());
         }
-        let mut sizes = vec![picture];
-        while let Some(half) = sizes.last().filter(|p| p.width().min(p.height()) >= 16).and_then(halved) {
-            sizes.push(half);
-        }
-        Ok(Self { sizes, width, foot, fitted: None, fits: RefCell::default() })
+        Ok(Self::of(sizes(picture), width, foot))
+    }
+
+    fn of(sizes: Vec<Pixmap>, width: f32, foot: (f32, f32)) -> Self {
+        Self { sizes, width, foot, fitted: None, edged: false, dark: false, other: None, fits: RefCell::default() }
+    }
+
+    /// The same, which has a white edge all round if it is `edged`.
+    pub fn edged(self, edged: bool) -> Self {
+        Self { edged, ..self }
     }
 
     /// It drawn once for pictures of `scale` pixels per unit. None if that is too large.
@@ -66,10 +108,22 @@ impl Sprite {
     }
 
     /// The same for a picture of `scale` pixels per unit only: `figure` lays it down then without drawing it anew.
+    /// From then on its edge, if it has one, can be dark.
     pub fn fitted(self, scale: f32) -> Self {
         let Some(Fit { picture, foot, .. }) = self.fit(scale) else { return self };
+        let dark = self.edged.then(|| Self::of(sizes(edge::darkened(self.sizes[0].clone())), self.width, self.foot).fit(scale)).flatten();
+        let other = dark.map(|d| Other::of(&picture, &d.picture));
         let (width, foot) = (picture.width() as f32 / scale, (foot.0 as f32 / scale, foot.1 as f32 / scale));
-        Self { sizes: vec![picture], width, foot, fitted: Some(scale), fits: RefCell::default() }
+        Self { fitted: Some(scale), edged: self.edged, other, ..Self::of(vec![picture], width, foot) }
+    }
+
+    /// Has its edge be as it is where windows are `dark`, or are not, if it has one and is `fitted`.
+    pub fn set_dark(&mut self, dark: bool) {
+        let changes = std::mem::replace(&mut self.dark, dark) != dark;
+        if let Some(other) = self.other.as_mut().filter(|_| changes) {
+            other.swap(&mut self.sizes[0]);
+            self.fits.get_mut().clear();
+        }
     }
 
     /// Whether there is something of it at `point` while its foot is at `place`,
@@ -202,6 +256,15 @@ fn lay(picture: &mut Pixmap, one: &Pixmap, at: (i32, i32), flip: bool) {
             }
         }
     }
+}
+
+/// A picture, and copies of it, each half as large as the one before.
+fn sizes(picture: Pixmap) -> Vec<Pixmap> {
+    let mut sizes = vec![picture];
+    while let Some(half) = sizes.last().filter(|p| p.width().min(p.height()) >= 16).and_then(halved) {
+        sizes.push(half);
+    }
+    sizes
 }
 
 /// Half as large, each pixel the average of four.
@@ -602,6 +665,34 @@ mod tests {
         }
         assert!(figure(&[], (0.0, 0.0), 1.0).is_none() && figure(&[laid((f32::NAN, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());
         assert!(figure(&[laid((0.0, 0.0), false, 1.0, &[]), laid((1e9, 0.0), false, 1.0, &[])], (0.0, 0.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn its_edge_is_dark_and_light_again() {
+        // White with a dark line round the middle of it, 40 x 40 pixels.
+        let mut p = Pixmap::new(40, 40).unwrap();
+        for (i, px) in p.data_mut().chunks_exact_mut(4).enumerate() {
+            let out = (i % 40).abs_diff(20).max((i / 40).abs_diff(20));
+            px.copy_from_slice(&if (10..13).contains(&out) { [20, 20, 20, 255] } else { [255; 4] });
+        }
+        let png = p.encode_png().unwrap();
+        let sprite = |edged| Sprite::from_png(&png, 20.0, (10.0, 20.0)).unwrap().edged(edged);
+        // How light it is at its edge and in the middle.
+        let at = |s: &Sprite| {
+            let (p, (left, top)) = figure(&[Laid { sprite: s, name: "a", at: (0.0, 0.0), flip: false, tall: 1.0, behind: Vec::new() }], (0.0, 0.0), 2.0).unwrap();
+            [(-18, -38), (0, -20)].map(|(x, y)| p.pixel((x - left) as u32, (y - top) as u32).unwrap().red())
+        };
+        let mut s = sprite(true).fitted(2.0);
+        let was = s.sizes[0].data().to_vec();
+        for (dark, edge) in [(false, 255), (true, 84), (true, 84), (false, 255)] {
+            s.set_dark(dark);
+            assert_eq!((at(&s), s.sizes[0].data() == was), ([edge, 255], !dark));
+        }
+        // One that does not say it has such an edge keeps its white, and so does one that is not for a screen.
+        for mut s in [sprite(false).fitted(2.0), sprite(true)] {
+            s.set_dark(true);
+            assert_eq!(at(&s), [255, 255]);
+        }
     }
 
     #[test]

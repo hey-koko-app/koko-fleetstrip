@@ -1,6 +1,7 @@
 //! Drawing primitives on a CPU pixmap. Coordinates have their origin at the top left.
 
 mod backdrop;
+mod edge;
 mod sprites;
 pub mod text;
 

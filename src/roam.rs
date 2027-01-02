@@ -74,6 +74,8 @@ pub struct Area {
     pub screen: (f32, f32),
     /// Pixels per point.
     pub scale: f32,
+    /// Whether windows are dark on it, as the system is set.
+    pub dark: bool,
 }
 
 /// A window on the screen.
@@ -410,18 +412,19 @@ fn left_open(stretch: (f32, f32), over: impl Iterator<Item = (f32, f32)>) -> Vec
 /// them, in hundredths of a point, and how; and the cards it is behind, beside that too.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Made {
-    /// Pixels per point.
+    /// Pixels per point, and whether its edge is dark.
     scale: u32,
+    dark: bool,
     of: Vec<(String, (i32, i32), bool, u32)>,
     behind: Vec<[i32; 4]>,
 }
 
 impl Made {
-    fn of(all: &[Laid], from: (f32, f32), scale: f32) -> Self {
+    fn of(all: &[Laid], from: (f32, f32), scale: f32, dark: bool) -> Self {
         let near = |v: f32, from: f32| ((v - from) * 100.0).round() as i32;
         let of = all.iter().map(|l| (l.name.to_string(), (near(l.at.0, from.0), near(l.at.1, from.1)), l.flip, l.tall.to_bits())).collect();
         let behind = all.iter().flat_map(|l| &l.behind).map(|r| [near(r.x, from.0), near(r.y, from.1), r.w as i32, r.h as i32]).collect();
-        Self { scale: scale.to_bits(), of, behind }
+        Self { scale: scale.to_bits(), dark, of, behind }
     }
 }
 
@@ -609,6 +612,9 @@ impl Worker {
                         self.next_plugins = now;
                     }
                     self.area = area;
+                    if let Some(a) = area {
+                        self.host.set_dark(a.dark);
+                    }
                     self.tell_stage();
                 }
             }
@@ -783,7 +789,7 @@ impl Worker {
             let at = (area.free.x + whole(foot.0), area.free.y + whole(foot.1));
             // With the button down on it, it hears of the mouse until that is up again.
             let solid = pointed == Some(id) || self.pressed.as_ref().is_some_and(|p| p.id == id);
-            let (made, last) = (Made::of(&laid, foot, area.scale), self.draws);
+            let (made, last) = (Made::of(&laid, foot, area.scale, area.dark), self.draws);
             let known = self.figures.get_mut(&id).and_then(|f| f.images.get_mut(&made));
             let image = match known {
                 Some(k) => {

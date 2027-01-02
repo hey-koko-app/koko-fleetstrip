@@ -116,6 +116,9 @@ struct Manifest {
     /// Whether it may be turned on for the computer's screen too.
     #[serde(default)]
     screen: bool,
+    /// Whether its pictures have a white edge all round, which is dark on that screen while windows are.
+    #[serde(default)]
+    edged: bool,
 }
 
 /// A plugin in its folder.
@@ -421,8 +424,8 @@ pub enum Heard {
 
 type Hear = Arc<dyn Fn(u64, Heard) + Send + Sync>;
 
-/// Reads what a plugin says until it ends.
-fn listen(out: impl Read, number: u64, hear: &Hear) {
+/// Reads what a plugin says until it ends. Its pictures are `edged`, or are not.
+fn listen(out: impl Read, number: u64, edged: bool, hear: &Hear) {
     let mut out = BufReader::new(out);
     let mut pictures = 0;
     let why = loop {
@@ -447,7 +450,7 @@ fn listen(out: impl Read, number: u64, hear: &Hear) {
                     break format!("the picture {name:?} was cut off: {e}");
                 }
                 match Sprite::from_png(&png, width, (x, y)) {
-                    Ok(s) => hear(number, Heard::Picture(name, s)),
+                    Ok(s) => hear(number, Heard::Picture(name, s.edged(edged))),
                     Err(e) => break format!("the picture {name:?}: {e}"),
                 }
             }
@@ -589,11 +592,11 @@ impl Running {
         let mut child = command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
         let (to, from): (Option<ChildStdin>, Option<ChildStdout>) = (child.stdin.take(), child.stdout.take());
         let (lines, waiting) = mpsc::channel();
-        let hear = hear.clone();
+        let (hear, edged) = (hear.clone(), plugin.manifest.edged);
         let named = |name: &str| std::thread::Builder::new().name(name.into());
         if let (Some(to), Some(from)) = (to, from) {
             let _ = named("plugin-tell").spawn(move || tell(to, waiting));
-            let _ = named("plugin-hear").spawn(move || listen(from, number, &hear));
+            let _ = named("plugin-hear").spawn(move || listen(from, number, edged, &hear));
         }
         Ok(Running {
             plugin,
@@ -731,6 +734,8 @@ pub struct Host {
     folder: Option<PathBuf>,
     /// Whether this is for the computer's screen, where only those run that say they can.
     screen: bool,
+    /// Whether windows are dark there.
+    dark: bool,
     installed: Vec<Plugin>,
     wrong: Vec<Wrong>,
     running: Vec<Running>,
@@ -752,6 +757,7 @@ impl Host {
         Self {
             folder,
             screen: false,
+            dark: false,
             installed: Vec::new(),
             wrong: Vec::new(),
             running: Vec::new(),
@@ -842,6 +848,13 @@ impl Host {
         all
     }
 
+    /// Windows are dark on the computer's screen from now on, or are not: the edges of pictures go with that.
+    pub fn set_dark(&mut self, dark: bool) {
+        if std::mem::replace(&mut self.dark, dark) != dark {
+            self.running.iter_mut().flat_map(|r| r.pictures.values_mut()).for_each(|s| s.set_dark(dark));
+        }
+    }
+
     /// Whether any runs.
     pub fn any(&self) -> bool {
         !self.running.is_empty()
@@ -857,7 +870,8 @@ impl Host {
         // One that was ended may still have said something.
         let Some(i) = self.running.iter().position(|r| r.number == number) else { return false };
         match what {
-            Heard::Picture(name, sprite) => {
+            Heard::Picture(name, mut sprite) => {
+                sprite.set_dark(self.dark);
                 self.running[i].pictures.insert(name, sprite);
                 false
             }
@@ -1288,7 +1302,7 @@ mod tests {
         said.extend(b"\n{\"type\":\"play\",\"steps\":[{\"at\":80,\"show\":[]},{\"at\":0,\"lazy\":true,\"show\":[{\"picture\":\"a\",\"x\":1,\"y\":2}]}]}\nhello\n{}\n");
         let (tx, rx) = mpsc::channel();
         let hear: Hear = Arc::new(move |n, h| tx.send((n, h)).unwrap());
-        listen(&said[..], 7, &hear);
+        listen(&said[..], 7, false, &hear);
         let heard: Vec<(u64, Heard)> = rx.try_iter().collect();
         assert!(heard.iter().all(|(n, _)| *n == 7) && heard.len() == 3);
         assert!(matches!(&heard[0].1, Heard::Picture(name, _) if name == "a"));
@@ -1302,7 +1316,7 @@ mod tests {
         for said in ["{\"type\":\"picture\",\"name\":\"a\",\"width\":4,\"x\":2,\"y\":4,\"bytes\":99}\nshort", "{\"type\":\"picture\",\"name\":\"a\",\"width\":4,\"x\":2,\"y\":4,\"bytes\":999999999}\n"] {
             let (tx, rx) = mpsc::channel();
             let hear: Hear = Arc::new(move |_, h| tx.send(h).unwrap());
-            listen(said.as_bytes(), 1, &hear);
+            listen(said.as_bytes(), 1, false, &hear);
             assert!(matches!(rx.try_iter().collect::<Vec<_>>()[..], [Heard::Gone(_)]));
         }
     }

@@ -1,6 +1,6 @@
 use super::*;
 
-const AREA: Area = Area { free: Rect::new(40.0, 30.0, 1500.0, 900.0), screen: (1540.0, 1000.0), scale: 2.0 };
+const AREA: Area = Area { free: Rect::new(40.0, 30.0, 1500.0, 900.0), screen: (1540.0, 1000.0), scale: 2.0, dark: false };
 
 fn window(id: u32, x: f32, y: f32, w: f32, h: f32) -> Window {
     Window { id, pid: id as i32 * 10, rect: Rect::new(x, y, w, h), widget: false }
@@ -327,6 +327,75 @@ mod running {
         w.hear(Told::On(Vec::new(), Lang::En), at(14_000));
         turn(&mut w, at(14_000));
         assert!(!w.host.any() && w.wakes(at(14_000)).is_none() && !dir.join("crab/heard").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two plugins that show the same picture, of which one says that it has a white edge: on dark windows that is dark.
+    #[test]
+    fn the_edge_of_a_figure_is_dark_where_windows_are() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fleetstrip-edge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // White with a dark line round the middle of it, 40 x 40 pixels.
+        let mut p = tiny_skia::Pixmap::new(40, 40).unwrap();
+        for (i, px) in p.data_mut().chunks_exact_mut(4).enumerate() {
+            let out = (i % 40).abs_diff(20).max((i / 40).abs_diff(20));
+            px.copy_from_slice(&if (10..13).contains(&out) { [20, 20, 20, 255] } else { [255; 4] });
+        }
+        let png = p.encode_png().unwrap();
+        for (id, edged, x) in [("crab", "", 100), ("fish", r#","edged":true"#, 300)] {
+            let folder = dir.join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("plugin.json"), format!(r#"{{"id":"{id}","name":"","api":1,"program":"run","screen":true{edged}}}"#)).unwrap();
+            let mut said = format!("{{\"type\":\"picture\",\"name\":\"a\",\"width\":20,\"x\":10,\"y\":20,\"bytes\":{}}}\n", png.len()).into_bytes();
+            said.extend(&png);
+            said.extend(format!("\n{{\"type\":\"play\",\"steps\":[{{\"at\":0,\"show\":[{{\"picture\":\"a\",\"x\":{x},\"y\":200}}]}}]}}\n").bytes());
+            std::fs::write(folder.join("said"), said).unwrap();
+            std::fs::write(folder.join("run"), "#!/bin/sh\ncat said\ncat > heard\n").unwrap();
+            std::fs::set_permissions(folder.join("run"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (tx, rx) = mpsc::channel();
+        let host = Host::for_screen(Some(dir.clone()), move |run, what| drop(tx.send((run, what))));
+        let changes = Arc::<Mutex<Changes>>::default();
+        let mut w = Worker::new(host, Box::new(Seen::default()), Box::new(|_| {}), changes.clone(), Box::new(|| {}));
+        let now = Instant::now();
+        w.hear(Told::On(vec!["crab".into(), "fish".into()], Lang::En), now);
+        w.hear(Told::Area(Some(AREA)), now);
+        w.turn(now, true);
+        w.sees(Some((Vec::new(), (0.0, 0.0))), now);
+        // A picture of each, and what it shows.
+        for _ in 0..4 {
+            let (run, what) = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            let what = match what {
+                Heard::Picture(name, sprite) => Heard::Picture(name, sprite.fitted(AREA.scale)),
+                other => other,
+            };
+            w.hear(Told::Heard(run, what), now);
+        }
+        // Where each is, and how light it is near its upper left corner and in its middle; only what is new.
+        let shows = |w: &mut Worker, dark: bool| {
+            w.hear(Told::Area(Some(Area { dark, ..AREA })), now);
+            w.turn(Instant::now(), true);
+            let new = std::mem::take(&mut *changes.lock().unwrap());
+            let light = |p: &Image| [(4, 4), (21, 21)].map(|(x, y)| p.rgba[4 * (y * p.width as usize + x)]);
+            let mut all: Vec<_> = new.figures.iter().map(|f| (f.at.0, new.images.iter().find(|p| p.id == f.image).map(light))).collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            all
+        };
+        assert_eq!(shows(&mut w, false), [(140.0, Some([255, 255])), (340.0, Some([255, 255]))]);
+        assert_eq!(shows(&mut w, true), [(140.0, Some([255, 255])), (340.0, Some([84, 255]))]);
+        // Light again, they are shown as before, with the pictures there are.
+        assert_eq!(shows(&mut w, false), [(140.0, None), (340.0, None)]);
+        drop(w);
+        // It is nothing the plugins are told of.
+        let end = Instant::now() + Duration::from_secs(20);
+        for id in ["crab", "fish"] {
+            let heard = || std::fs::read_to_string(dir.join(id).join("heard")).unwrap_or_default();
+            while !heard().contains("stage") && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(heard().matches("\"type\":\"stage\"").count(), 1, "{}", heard());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

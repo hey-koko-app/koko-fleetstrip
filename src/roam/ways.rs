@@ -176,26 +176,26 @@ impl Ways {
             let Some(way) = self.all.get(&w.id).filter(|w| !w.flung) else {
                 // No more than where one stands on it: there is more near it that is on others.
                 let on = |y: f32| Rect::new(r.x - 4.0, y - 1.5, r.w + 8.0, 3.0);
-                rest.extend([on(r.y + 1.0), on(r.max_y() - LEDGE + 1.0)].map(|place| Moved { place, by: (0.0, 0.0), beside: false }));
+                rest.extend([on(r.y + 1.0), on(r.max_y() - LEDGE + 1.0)].map(|place| Moved { place, by: (0.0, 0.0), beside: false, card: None }));
                 continue;
             };
             let by = if seen { (way.now.x - way.from.x, way.now.y - way.from.y) } else { way.by(pointer, free.y) };
             let [top, bottom] = edges(&r);
-            let beside = |place, by| Moved { place, by, beside: true };
+            let beside = |place, by| Moved { place, by, beside: true, card: None };
             if way.is_as_large() {
-                own.extend([top, bottom].map(|place| Moved { place, by, beside: false }));
-                wide.push(beside(Rect::new(r.x - SIDE, r.y, r.w + 2.0 * SIDE, r.h + BELOW), by));
+                own.extend([top, bottom].map(|place| Moved { place, by, beside: false, card: None }));
+                wide.push(Moved { card: Some(r), ..beside(Rect::new(r.x - SIDE, r.y, r.w + 2.0 * SIDE, r.h + BELOW), by) });
             } else {
                 // Made larger or smaller, each edge goes its own way, and not along itself.
                 let (low, right) = (way.now.max_y() - way.from.max_y(), way.now.max_x() - way.from.max_x());
-                own.extend([(top, by.1), (bottom, low)].map(|(place, y)| Moved { place, by: (0.0, y), beside: false }));
+                own.extend([(top, by.1), (bottom, low)].map(|(place, y)| Moved { place, by: (0.0, y), beside: false, card: None }));
                 wide.push(beside(Rect::new(r.x - SIDE, r.y, SIDE, r.h), (by.0, 0.0)));
                 wide.push(beside(Rect::new(r.max_x(), r.y, SIDE, r.h), (right, 0.0)));
                 wide.push(beside(Rect::new(r.x, r.max_y(), r.w, BELOW), (0.0, low)));
             }
         }
         // What is on the floor stays, whatever is above it.
-        let floor = Moved { place: Rect::new(-1000.0, free.h - 5.0, free.w + 2000.0, 1000.0), by: (0.0, 0.0), beside: false };
+        let floor = Moved { place: Rect::new(-1000.0, free.h - 5.0, free.w + 2000.0, 1000.0), by: (0.0, 0.0), beside: false, card: None };
         own.into_iter().chain([floor]).chain(rest).chain(wide).collect()
     }
 }

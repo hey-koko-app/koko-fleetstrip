@@ -348,6 +348,8 @@ pub struct Moved {
     pub by: (f32, f32),
     /// It is also for what holds on to the card beside or below it: for that, no edge to stand on counts.
     pub beside: bool,
+    /// The card itself, if all of it goes so far: what is behind it goes along with it, and with no other.
+    pub card: Option<Rect>,
 }
 
 /// What a plugin says, a line of JSON each.
@@ -1008,6 +1010,9 @@ impl Host {
         let rest = |n: usize| {
             let (from, _, holds) = film.rests[n];
             let (x, y) = foot(from);
+            if let Some(card) = film.steps[from].show.first().and_then(|s| film.before(s).first().copied()) {
+                return ((x, y), self.gone(&card));
+            }
             let on = self.moved.iter().find(|m| (m.beside || !holds) && m.place.contains(x, y));
             ((x, y), on.map_or(none, |m| m.by))
         };
@@ -1023,6 +1028,18 @@ impl Host {
         let far = |a: (f32, f32)| (a.0 - at.0).hypot(a.1 - at.1);
         let p = far(left) / (far(left) + far(goal)).max(0.01);
         (leaving.0 + (coming.0 - leaving.0) * p, leaving.1 + (coming.1 - leaving.1) * p)
+    }
+
+    /// How far that card is from where it was.
+    fn gone(&self, card: &Rect) -> (f32, f32) {
+        let same = |r: Rect| [r.x - card.x, r.y - card.y, r.w - card.w, r.h - card.h].iter().all(|d| d.abs() < 1.5);
+        self.moved.iter().find(|m| m.card.is_some_and(same)).map_or((0.0, 0.0), |m| m.by)
+    }
+
+    /// Where that card is now.
+    fn along(&self, card: Rect) -> Rect {
+        let (x, y) = self.gone(&card);
+        Rect::new(card.x + x, card.y + y, card.w, card.h)
     }
 
     /// Tells those so, once, that are on a card on its way at `now`, and not just leaving it or coming to it.
@@ -1046,7 +1063,11 @@ impl Host {
     /// The cards stay where they are now: what went along is there, and told so.
     pub fn arrive(&mut self, now: Instant) {
         let far: Vec<(f32, f32)> = self.running.iter().map(|r| self.carried(r, now)).collect();
-        for (r, (x, y)) in self.running.iter_mut().zip(far) {
+        let cards: Vec<Vec<Rect>> = self.running.iter().map(|r| r.film.iter().flat_map(|f| &f.cards).map(|c| self.along(*c)).collect()).collect();
+        for ((r, (x, y)), cards) in self.running.iter_mut().zip(far).zip(cards) {
+            if let Some(film) = &mut r.film {
+                film.cards = cards;
+            }
             r.entry = (0.0, 0.0);
             if !std::mem::take(&mut r.rides) && (x, y) == (0.0, 0.0) {
                 continue;
@@ -1110,7 +1131,7 @@ impl Host {
                 let held = r.held.as_ref().zip(step.show.first()).map(|(h, first)| (h.foot.0 - first.x, h.foot.1 - first.y));
                 let carried = if held.is_none() { self.carried(r, now) } else { (0.0, 0.0) };
                 step.show.iter().filter_map(move |show| {
-                    let (by, behind) = held.map_or_else(|| (carried, film.before(show)), |by| (by, Vec::new()));
+                    let (by, behind) = held.map_or_else(|| (carried, film.before(show).into_iter().map(|r| self.along(r)).collect()), |by| (by, Vec::new()));
                     Some(Shown { by: r, sprite: r.pictures.get(&show.picture)?, show, at: (show.x + by.0, show.y + by.1), behind })
                 })
             })
@@ -1387,6 +1408,34 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Behind a card that goes elsewhere, a plugin goes along with that, and is behind it there too.
+    #[cfg(unix)]
+    #[test]
+    fn a_plugin_goes_along_with_what_it_is_behind() {
+        let dir = folder("behind", &JSON.replace("weather", "drags\",\"rides"), "#!/bin/sh\ncat > heard\n");
+        let mut host = Host::new(Some(dir.clone()), |_, _| {});
+        host.look(&["fish".to_string()], Lang::En);
+        let (n, now) = (host.runs, Instant::now());
+        let png = tiny_skia::Pixmap::new(20, 40).unwrap().encode_png().unwrap();
+        host.heard(n, Heard::Picture("a".into(), Sprite::from_png(&png, 10.0, (4.0, 18.0)).unwrap()));
+        let card = Card { widget: "window".into(), x: 100.0, y: 100.0, width: 300.0, height: 200.0 };
+        host.set_stage(Some(Stage { width: 900, height: 700, cards: vec![card], ..Default::default() }));
+        let show = vec![Show { picture: "a".into(), x: 200.0, y: 200.0, flip: false, tall: 1.0, behind: vec![0] }];
+        host.heard(n, Heard::Play(vec![Step { at: 0, lazy: false, holds: false, show }], now));
+        let seen = |host: &Host| host.apart(now)[0].1.iter().map(|l| (l.at, l.behind.clone())).next().unwrap();
+        let moved = |card: Rect| vec![Moved { place: Rect::new(0.0, 0.0, 900.0, 700.0), by: (40.0, -20.0), beside: true, card: Some(card) }];
+        let (here, there) = (Rect::new(100.0, 100.0, 300.0, 200.0), Rect::new(140.0, 80.0, 300.0, 200.0));
+        // Another one is on its way, and then its own, which stays where it is then.
+        host.carry(moved(Rect::new(50.0, 50.0, 600.0, 400.0)));
+        assert_eq!(seen(&host), ((200.0, 200.0), vec![here]));
+        host.carry(moved(here));
+        assert_eq!(seen(&host), ((240.0, 180.0), vec![there]));
+        host.arrive(now);
+        assert_eq!(seen(&host), ((240.0, 180.0), vec![there]));
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A plugin on a card that goes elsewhere goes along, comes to it or leaves it, and is told in the end.
     #[cfg(unix)]
     #[test]
@@ -1404,7 +1453,7 @@ mod tests {
         let film = || vec![to(0, 100.0, 50.0), to(1000, 100.0, 150.0), to(1040, 100.0, 250.0), to(1080, 100.0, 350.0), to(1120, 100.0, 450.0), to(2120, 100.0, 350.0), to(2160, 100.0, 50.0)];
         host.heard(n, Heard::Play(film(), t0));
         let foot = |host: &Host, ms| host.foot(n, at(ms)).unwrap();
-        let moved = |x: f32, y: f32| vec![Moved { place: Rect::new(0.0, 40.0, 200.0, 20.0), by: (x, y), beside: false }];
+        let moved = |x: f32, y: f32| vec![Moved { place: Rect::new(0.0, 40.0, 200.0, 20.0), by: (x, y), beside: false, card: None }];
         assert!(foot(&host, 10) == (100.0, 50.0) && !host.rides(at(10)));
         host.board(at(10));
         host.carry(moved(40.0, 20.0));
@@ -1425,7 +1474,7 @@ mod tests {
         host.arrive(at(10));
         assert!(foot(&host, 10) == (140.0, 70.0) && !host.rides(at(10)));
         // Shaken off, it is where it was until it says where it comes down, and not only how it looks as it is held.
-        host.carry(vec![Moved { place: Rect::new(0.0, 60.0, 200.0, 20.0), by: (5.0, 0.0), beside: false }]);
+        host.carry(vec![Moved { place: Rect::new(0.0, 60.0, 200.0, 20.0), by: (5.0, 0.0), beside: false, card: None }]);
         assert_eq!(host.shake(at(20)), [n]);
         host.carry(Vec::new());
         host.throw(n);
